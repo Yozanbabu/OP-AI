@@ -1,13 +1,19 @@
-# OPAI landing page (React + Vite)
+# OPAI frontend (React + Vite)
 
-The original single-file `frontend/index.html`, rebuilt as a React app. Look, copy and behaviour are unchanged.
+Your static pages rebuilt as React. Each original `.html` page becomes one Vite entry, so URLs,
+relative redirects (`today.html`, `onboarding.html`) and your backend routing keep working.
+
+| Page | Entry | Source |
+|---|---|---|
+| Landing (`/`) | `index.html` | `src/main.jsx` |
+| Log in / Sign up (`/login`, `/signup`) | `login.html` | `src/login/main.jsx` |
 
 ## Run it
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
-npm run build      # outputs to dist/
+npm run dev        # http://localhost:5173  (also /login and /signup)
+npm run build      # outputs to dist/  (index.html + login.html + assets)
 npm run preview    # serve the production build locally
 ```
 
@@ -16,45 +22,56 @@ Requires Node 20.19+ (or 22.12+) for Vite 7.
 ## Structure
 
 ```
-index.html                 Vite entry: <head> tags (title, OG, fonts, icons) + #root
-public/
-  assets/landing/*.webp    The 13 landing images (same paths as before)
-  assets/opai-logo-96.png  Logo  (PLACEHOLDER, replace with the real one)
-  icons/                   favicon-32.png, icon-192.png (PLACEHOLDERS)
-  manifest.json
+index.html, login.html     Vite entries: <head> tags + #root
+public/                    Served as-is: assets/, icons/, manifest.json (+ your sw.js)
+vite.config.js             Both entries, plus /login and /signup -> login.html in dev/preview
 src/
-  main.jsx                 Mounts <App/>
-  App.jsx                  Page layout
-  styles/global.css        The original stylesheet, unchanged
-  data/content.js          ALL copy: slides, steps, demo scenarios, footer links
-  hooks/useReveal.js       Scroll-reveal (one shared IntersectionObserver)
-  lib/motion.js            prefers-reduced-motion helper
-  components/
-    Header, Hero, HeroTerminal, Workspaces (carousel), HowItWorks,
-    Demo, Gallery, CTA, Footer, Reveal, Brand, icons
+  main.jsx, App.jsx        Landing page
+  components/              Landing sections + shared bits (Brand, Reveal, icons)
+  data/content.js          ALL landing copy (slides, steps, demo scenarios, footer links)
+  hooks/useReveal.js       Scroll-reveal
+  styles/global.css        Landing stylesheet (unchanged from the original)
+  login/
+    main.jsx               Mounts <LoginPage/>
+    LoginPage.jsx          Layout: header + Showcase + AuthCard
+    AuthCard.jsx           The form (presentational)
+    useAuthForm.js         ALL auth state + behaviour (Firebase calls, redirects, loop guard)
+    authErrors.js          Firebase error code -> friendly message
+    params.js              ?mode / ?next / ?out + /signup handling
+    login.css              Login stylesheet (unchanged from the original)
+  lib/
+    firebase.js            Firebase init (config lives here)
+    serviceWorker.js       Registers /sw.js (production builds only)
+    motion.js              prefers-reduced-motion helper
 ```
 
-To change wording or add a slide / demo scenario, edit `src/data/content.js`. No JSX changes needed.
+## Login page notes
 
-## Images
+- Firebase now comes from the `firebase` npm package (modular SDK) instead of CDN `<script>` tags. Same
+  project, same flows: Google popup, email + password, verification email, password reset,
+  skip-the-form when already signed in, and the redirect-loop guard.
+- `/signup` and `?mode=signup` open on the Sign up tab. In production **your backend must serve
+  `login.html` for both `/login` and `/signup`** (as it did for the old file). `npm run dev` and
+  `npm run preview` do this for you.
+- After sign-in it still goes to `today.html` (or `onboarding.html?next=...` for new Google users). Those
+  stay plain links to your existing pages until they are converted.
+- The service worker (`/sw.js`) is registered only in production builds. Keep your `sw.js` in `public/`.
 
-| File in `public/assets/landing/` | Used for |
-|---|---|
-| stairs | Slide 1, Internship Radar |
-| research | Slide 2, Academics Lab |
-| time | Slide 3, Today |
-| resume | Slide 4, Resume Lab |
-| projects | Slide 5, Project Mgmt |
-| code | Slide 6, DSA Sparring |
-| brain | Slide 7, KARNA AI |
-| vault | Slide 8, Your Docs |
-| network | Slide 9, Warm Outreach |
-| idea | Slide 10, Daily Briefs |
-| planet / crowd / rings | Gallery strip |
+## Adding the next page
+
+1. Put `somepage.html` (just `<div id="root">` + a module script) at the project root.
+2. Add `src/somepage/main.jsx` and its components.
+3. Add it to `build.rollupOptions.input` in `vite.config.js`.
+
+## Landing images
+
+`public/assets/landing/*.webp`: stairs, research, time, resume, projects, code, brain, vault, network,
+idea (the ten carousel slides) and planet, crowd, rings (the gallery strip).
 
 ## Notes
 
-- `/login`, `/signup`, `/privacy`, `/terms` and `/feedback.html` are still plain links to your existing
-  backend pages, so they will 404 under `npm run dev` unless you proxy them (`server.proxy` in `vite.config.js`).
+- `/privacy`, `/terms`, `/feedback.html` and the app pages are still links to your existing pages, so they 404
+  under `npm run dev` unless you proxy them (`server.proxy` in `vite.config.js`).
 - To serve this from your backend, point its static-file root at `dist/` instead of `frontend/`.
 - `og:image` in `index.html` is an absolute `https://opai.live/...` URL. Keep it that way for link previews.
+- `public/assets/opai-logo-96.png` and `public/icons/*` are placeholders. Replace them with the real files.
