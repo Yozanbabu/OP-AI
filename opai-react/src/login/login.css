@@ -41,6 +41,7 @@ h1{margin:0;font:400 clamp(30px,3.6vw,40px)/1.15 var(--serif);letter-spacing:-.0
 .tab:not(.on):hover{color:var(--ink)}
 .g{width:100%;display:flex;align-items:center;justify-content:center;gap:12px;height:48px;padding:0 16px;border-radius:8px;cursor:pointer;background:rgba(245,242,235,.8);border:1px solid var(--line);color:var(--ink);font:600 14px/1 var(--mono);letter-spacing:.04em;transition:border-color .2s,transform .2s,background .2s}
 .g:hover:not(:disabled){border-color:var(--ink);background:#fff;transform:translateY(-1px)}
+.g.demo{margin-top:10px;text-decoration:none;border-style:dashed;background:transparent}
 .or{display:flex;align-items:center;gap:12px;margin:1.2rem 0;color:var(--ink3);font:500 12px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase}
 .or span{flex:1;height:1px;background:var(--hair)}
 form{display:grid;gap:14px}

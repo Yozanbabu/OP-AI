@@ -34,7 +34,9 @@ export default function AuthCard() {
       <button id="google" type="button" className="g" disabled={busy} onClick={onGoogle}>
         <GoogleLogo /> Continue with Google
       </button>
-
+      <a id="demo" href="#" className="g demo" onClick={(e) => e.preventDefault()}>
+  View demo
+</a>
       <div className="or"><span />or with email<span /></div>
 
       <form id="form" noValidate onSubmit={onSubmit}>
