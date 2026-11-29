@@ -1,0 +1,14 @@
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100svh;background:#1E1B18;color:#F5F2EB;-webkit-font-smoothing:antialiased}
+.menu-page{position:relative;min-height:100svh;display:grid;place-items:center;overflow:hidden;
+  padding:calc(48px + env(safe-area-inset-top,0px)) clamp(16px,4vw,48px) calc(48px + env(safe-area-inset-bottom,0px))}
+.menu-page>.glow{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.menu-page .glow i{position:absolute;border-radius:50%;filter:blur(110px);animation:drift 18s ease-in-out infinite alternate}
+.menu-page .glow i:nth-child(1){width:520px;height:520px;left:-140px;top:-100px;background:rgba(255,186,110,.13)}
+.menu-page .glow i:nth-child(2){width:460px;height:460px;right:-120px;top:35%;background:rgba(120,150,255,.10);animation-duration:22s}
+.menu-page .glow i:nth-child(3){width:420px;height:420px;left:35%;bottom:-180px;background:rgba(190,140,255,.10);animation-duration:26s}
+@keyframes drift{to{transform:translate(40px,-30px) scale(1.12)}}
+.menu-page>.mnav{position:relative;z-index:1}
+@media (prefers-reduced-motion:reduce){.menu-page .glow i{animation:none}}

@@ -30,9 +30,9 @@ function rememberUser(user) {
   }
 }
 
-/* New accounts go through onboarding first, then on to the page they asked for. */
-function goToApp(fresh) {
-  window.location.replace(fresh ? `onboarding.html?next=${encodeURIComponent(NEXT)}` : NEXT);
+/* TODO: when an /onboarding page exists, send `fresh` accounts there first (?next=NEXT). */
+function goToApp() {
+  window.location.replace(`/${NEXT}`);
 }
 
 /**
@@ -71,7 +71,7 @@ export default function useAuthForm() {
     (user, fresh) => {
       rememberUser(user);
       say('Signed in. Opening your workspace\u2026', true);
-      goToApp(fresh);
+      goToApp();
     },
     [say]
   );

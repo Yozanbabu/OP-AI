@@ -8,8 +8,8 @@ export function getInitialMode() {
 /* Where to go after signing in. Only plain "name.html" pages are accepted (no open redirects),
    and never the auth pages themselves. */
 export function getNext() {
-  const n = query.get('next') || '';
-  return /^[a-z0-9-]+\.html$/i.test(n) && !/^(login|signup|landing)\.html$/i.test(n) ? n : 'today.html';
+  const n = (query.get('next') || '').replace(/\.html$/i, '');
+  return /^[a-z0-9-]+$/i.test(n) && !/^(login|signup|landing)$/i.test(n) ? n : 'menu';
 }
 
 /* ?out=1 is set after an explicit logout, so we don't auto-sign the visitor straight back in. */

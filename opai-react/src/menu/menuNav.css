@@ -1,0 +1,65 @@
+.mnav{--cream:#F5F2EB;--ink:#1B1917;--line:rgba(245,242,235,.13);--line2:rgba(245,242,235,.32);--mute:#CFC8BB;--danger:#FB7185;
+  position:relative;width:100%;max-width:880px;margin:0 auto;color:var(--cream);font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif}
+.mnav *{box-sizing:border-box}
+
+/* the one cream pill that glides between items */
+.mnav-pill{position:absolute;left:0;top:0;z-index:0;border-radius:18px;background:var(--cream);opacity:0;pointer-events:none;will-change:transform,width,height;
+  box-shadow:0 16px 36px -14px rgba(245,242,235,.38),0 1px 0 rgba(255,255,255,.6) inset}
+.mnav-pill.ready{transition:transform .6s cubic-bezier(.34,1.32,.64,1),width .5s cubic-bezier(.22,1,.36,1),height .5s cubic-bezier(.22,1,.36,1)}
+
+.mnav-group{margin-bottom:22px}
+.mnav-group:last-child{margin-bottom:0}
+.mnav-label{margin:0 0 12px;font:600 14px/1 'Space Grotesk',ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);
+  animation:mnav-label .7s calc(var(--g)*160ms) cubic-bezier(.16,1,.3,1) backwards}
+.mnav-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+
+.mnav-item{--mx:50%;--my:50%;--spot:245,242,235;
+  position:relative;z-index:1;display:flex;align-items:center;gap:12px;height:62px;padding:0 20px;border-radius:18px;overflow:hidden;
+  border:1px solid var(--line);background:transparent;color:var(--cream);text-decoration:none;font-weight:600;font-size:16px;letter-spacing:-.005em;
+  -webkit-tap-highlight-color:transparent;
+  transition:transform .35s cubic-bezier(.22,1,.36,1),border-color .25s,color .3s;
+  animation:mnav-rise .75s calc(var(--i)*55ms + 140ms) cubic-bezier(.16,1,.3,1) backwards}
+/* cursor spotlight */
+.mnav-item::before{content:'';position:absolute;inset:0;z-index:0;opacity:0;transition:opacity .3s;pointer-events:none;
+  background:radial-gradient(170px circle at var(--mx) var(--my),rgba(var(--spot),.17),transparent 65%)}
+.mnav-item:hover{transform:translateY(-2px);border-color:var(--line2)}
+.mnav-item:hover::before{opacity:1}
+.mnav-item:active{transform:translateY(0) scale(.965);transition-duration:.12s}
+.mnav-item:focus-visible{outline:2px solid var(--cream);outline-offset:3px}
+.mnav-item.is-active{color:var(--ink);border-color:transparent}
+.mnav-item.is-active::before{display:none}
+.mnav-item.danger{--spot:251,113,133}
+.mnav-item.danger:hover{color:var(--danger);border-color:rgba(251,113,133,.55)}
+
+.mnav-ic,.mnav-text{position:relative;z-index:1}
+.mnav-ic{width:22px;height:22px;flex:none;overflow:visible;transition:transform .45s cubic-bezier(.34,1.56,.64,1)}
+.mnav-ic *{transform-box:fill-box;transform-origin:center}
+.mnav-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mnav-item:hover .mnav-ic{transform:translateY(-1px) scale(1.14) rotate(-5deg)}
+
+/* per-icon micro-animations */
+.mnav-item:hover .rays,.mnav-item.is-active[data-icon=sun] .rays{animation:mnav-spin 3.2s linear infinite}
+.mnav-item:hover .spark{animation:mnav-twinkle 1.1s ease-in-out infinite}
+.mnav-item:hover .bolt{animation:mnav-flicker .7s steps(1) 1}
+.mnav-item:hover .bar{transform-origin:50% 100%;animation:mnav-grow .55s calc(var(--k)*70ms) cubic-bezier(.34,1.56,.64,1) backwards}
+.mnav-item:hover .pen{animation:mnav-wiggle .6s ease-in-out 1}
+.mnav-item:hover .arrow{transform:translateX(3px);transition:transform .3s}
+.mnav-item .arrow{transition:transform .3s}
+.mnav-item[data-icon=cap]:hover .mnav-ic{transform:translateY(-3px) scale(1.14) rotate(-9deg)}
+.mnav-item[data-icon=home]:hover .mnav-ic{transform:translateY(-2px) scale(1.2)}
+
+@keyframes mnav-rise{from{opacity:0;transform:translateY(18px) scale(.94);filter:blur(8px)}to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes mnav-label{from{opacity:0;transform:translateX(-12px);letter-spacing:.3em}to{opacity:1;transform:none;letter-spacing:.1em}}
+@keyframes mnav-spin{to{transform:rotate(360deg)}}
+@keyframes mnav-twinkle{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.18) rotate(14deg)}}
+@keyframes mnav-flicker{0%{opacity:1}20%{opacity:.35}40%{opacity:1}60%{opacity:.55}100%{opacity:1}}
+@keyframes mnav-grow{from{transform:scaleY(.15)}to{transform:scaleY(1)}}
+@keyframes mnav-wiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-8deg)}60%{transform:rotate(7deg)}}
+
+@media (max-width:720px){
+  .mnav-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mnav-item{height:56px;padding:0 16px;font-size:15px}
+}
+@media (prefers-reduced-motion:reduce){
+  .mnav *,.mnav-item,.mnav-pill{animation:none!important;transition:none!important}
+}
