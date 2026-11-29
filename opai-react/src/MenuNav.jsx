@@ -80,7 +80,6 @@ const GROUPS = [
     items: [
       { id: 'today', label: 'Today', href: 'today.html', icon: 'sun' },
       { id: 'karna', label: 'KARNA', href: 'karna.html', icon: 'sparkles' },
-      { id: 'plan', label: 'Plan', href: 'plan.html', icon: 'calendar' },
     ],
   },
   {

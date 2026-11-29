@@ -1,0 +1,107 @@
+/* Syllabus parsing + study content for the Academics page.
+   Everything here is rule-based and runs in the browser. The three generate* functions are the seam:
+   later, replace their bodies with a call to KARNA / your backend and the page does not change. */
+
+const HEAD = /^\s*(?:unit|module|chapter|section)\s*[-–—:.#]?\s*([ivxl]+|\d+)\s*[:\-–—.)]*\s*(.*)$/i;
+const SPLIT = /[,;•·●▪]|\s[-–—]\s|\.\s+|\s\|\s/;
+const clean = (s) => s.replace(/\s+/g, ' ').replace(/^[\s\-–—:.•]+|[\s\-–—:.]+$/g, '').trim();
+const pieces = (s) => s.split(SPLIT).map(clean).filter((x) => x.length >= 3 && x.length <= 90);
+const uniq = (a) => [...new Set(a.map((x) => x.toLowerCase()))].map((l) => a.find((x) => x.toLowerCase() === l));
+
+let uid = 0;
+export const newId = () => `u${Date.now().toString(36)}${(uid++).toString(36)}`;
+
+export function parseUnits(text) {
+  const lines = text.split(/\r?\n/);
+  const units = [];
+  let cur = null;
+  for (const raw of lines) {
+    const m = raw.match(HEAD);
+    if (m) {
+      const rest = clean(m[2] || '');
+      let title = rest; let topics = [];
+      if (rest.includes(':')) { const [a, ...b] = rest.split(':'); title = clean(a); topics = pieces(b.join(':')); }
+      else if ((rest.match(/,/g) || []).length >= 2) { const p = pieces(rest); title = p[0]; topics = p.slice(1); }
+      cur = { id: newId(), title, topics };
+      units.push(cur);
+    } else if (cur && raw.trim()) {
+      cur.topics.push(...pieces(raw));
+    }
+  }
+  if (!units.length) {
+    for (const raw of lines) {
+      const m = raw.match(/^\s*\d{1,2}[.)]\s+(.{4,90})$/);
+      if (m) units.push({ id: newId(), title: clean(m[1]), topics: [] });
+    }
+  }
+  units.forEach((u, i) => {
+    u.topics = uniq(u.topics).slice(0, 12);
+    if (!u.title) u.title = u.topics.shift() || `Unit ${i + 1}`;
+  });
+  return units;
+}
+
+/* ---------- summary ---------- */
+const LEADS = [
+  (t) => `Know the definition and purpose of ${t}.`,
+  (t) => `Be able to explain how ${t} works, step by step.`,
+  (t) => `Remember the main types, parts or properties of ${t}.`,
+  (t) => `Practise one worked example or diagram on ${t}.`,
+  (t) => `Connect ${t} with the topic before it, and say where it is used.`,
+];
+export function generateSummary(subject, unit, n) {
+  const topics = unit.topics.length ? unit.topics : [unit.title];
+  return {
+    intro: `Unit ${n} of ${subject || 'this subject'} covers ${unit.title}. It has ${topics.length} ${topics.length === 1 ? 'topic' : 'topics'} to revise.`,
+    points: topics.map((t, i) => ({ topic: t, note: LEADS[i % LEADS.length](t) })),
+    revise: [
+      `Write the definition of each topic in one line.`,
+      `Draw one diagram or table for ${topics[0]}.`,
+      `Answer the questions on the right without looking, then check the outline.`,
+    ],
+  };
+}
+
+/* ---------- questions + answer outlines ---------- */
+const OUT = {
+  define: (t) => [['Definition', `State what ${t} is in one or two lines.`], ['Key points', `List three properties or features of ${t}.`], ['Example', `Give one short example of ${t}.`]],
+  explain: (t) => [['Introduction', `Define ${t} and say why it matters.`], ['Working', `Describe how ${t} works, step by step.`], ['Types or parts', `Name the main types or components of ${t}.`], ['Pros and limits', `Give two advantages and one limitation.`], ['Example', `Close with a worked example or a neat diagram.`]],
+  diff: (a, b) => [['Table', `Draw a two-column table: ${a} on the left, ${b} on the right.`], ['Compare on', `Definition, working, advantages, limitations, use cases.`], ['Conclusion', `One line on when to prefer each.`]],
+  use: (t) => [['Scenario', `Pick one real situation where ${t} is used.`], ['Fit', `Show exactly where ${t} appears in it.`], ['Benefit', `Say what it improves and what it costs.`]],
+  sum: (u) => [['Overview', `Say what ${u} is about in two lines.`], ['Main ideas', `Cover each topic in one sentence.`], ['Links', `Show how the topics connect.`], ['Takeaway', `Finish with the single most important point.`]],
+  why: (u, s) => [['Role', `Explain where ${u} sits inside ${s}.`], ['Needed for', `Name later topics that depend on it.`], ['Example', `Give one example that would fail without it.`]],
+};
+const MIN = { 2: 3, 5: 8, 10: 18 };
+
+export function generateQuestions(subject, unit, style = 'mixed') {
+  const topics = unit.topics.length ? unit.topics : [unit.title];
+  const q = [];
+  const add = (kind, text, marks, topic, steps) => q.push({ id: `${unit.id}:${q.length}`, kind, text, marks, topic, steps });
+  topics.slice(0, 8).forEach((t, i) => {
+    add('define', `What is ${t}? Explain with an example.`, 2, t, OUT.define(t));
+    add('explain', `Explain ${t} in detail.`, 10, t, OUT.explain(t));
+    if (i > 0) add('diff', `Differentiate between ${topics[i - 1]} and ${t}.`, 5, t, OUT.diff(topics[i - 1], t));
+    if (i % 2 === 0) add('use', `Where is ${t} used in practice? Give a real-world example.`, 5, t, OUT.use(t));
+  });
+  add('sum', `Summarise the main ideas of ${unit.title}.`, 10, unit.title, OUT.sum(unit.title));
+  add('why', `Why is ${unit.title} important in ${subject || 'this subject'}?`, 5, unit.title, OUT.why(unit.title, subject || 'this subject'));
+  const keep = style === 'short' ? (m) => m <= 5 : style === 'long' ? (m) => m >= 5 : () => true;
+  return q.filter((x) => keep(x.marks)).slice(0, 14).map((x) => ({ ...x, minutes: MIN[x.marks] }));
+}
+
+/* ---------- export ---------- */
+export function toMarkdown(subject, units, style) {
+  const out = [`# ${subject || 'Study pack'}`, ''];
+  units.forEach((u, i) => {
+    const s = generateSummary(subject, u, i + 1);
+    out.push(`## Unit ${i + 1}: ${u.title}`, '', s.intro, '');
+    s.points.forEach((p) => out.push(`- **${p.topic}**: ${p.note}`));
+    out.push('', '### Questions', '');
+    generateQuestions(subject, u, style).forEach((q, k) => {
+      out.push(`${k + 1}. ${q.text} _(${q.marks} marks)_`);
+      q.steps.forEach(([a, b]) => out.push(`   - ${a}: ${b}`));
+    });
+    out.push('');
+  });
+  return out.join('\n');
+}

@@ -1,0 +1,501 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import './academics.css';
+import ThemeToggle from '../components/ThemeToggle.jsx';
+import { initTheme } from '../lib/theme.js';
+import { generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
+
+initTheme();
+
+/* ---------- constants ---------- */
+const KEY = 'opai-academics-v1';
+const CW = 300, CH = 212, GAP = 24, UX = 400, COLS = 3, UH = CH + GAP; // unit card size and grid
+const SW = COLS * CW + (COLS - 1) * GAP; // study frame width = unit grid width
+const STEPS = ['syllabus', 'subject', 'units', 'style', 'study'];
+const STYLE_LABEL = { mixed: 'Mixed (2, 5 and 10 marks)', short: 'Short (2 and 5 marks)', long: 'Long (5 and 10 marks)' };
+
+const SAMPLE = `Operating Systems
+Unit 1: Introduction to Operating Systems - OS functions, types of operating systems, system calls, kernel structure
+Unit 2: Process Management - processes and threads, CPU scheduling, context switching, inter-process communication
+Unit 3: Synchronization and Deadlocks - critical section, semaphores, monitors, deadlock detection, deadlock prevention
+Unit 4: Memory Management - paging, segmentation, virtual memory, page replacement, thrashing
+Unit 5: Storage and File Systems - file allocation methods, directory structure, disk scheduling, RAID`;
+
+const WELCOME = {
+  r: 'ai',
+  t: "Hi, I'm KARNA. Let's set up a subject. Upload your syllabus with the + button (PDF or text), drop it on the canvas, or paste it here.",
+  chips: [{ label: 'Try a sample syllabus', say: 'sample' }],
+};
+const FRESH = { msgs: [WELCOME], step: 'syllabus', subject: '', units: [], style: 'mixed', syl: null, studyId: null, openQ: null, seen: [] };
+
+const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.msgs ? { ...FRESH, ...s } : FRESH; } catch { return FRESH; } };
+
+/* ---------- icons ---------- */
+const P = {
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  send: <path d="M5 12h14M13 6l6 6-6 6" />,
+  clip: <path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4L14 7.5" />,
+  select: <path d="m5 3 14 8-6 1.8L10.5 19z" />,
+  hand: <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11m0-1V4.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V13m0-3.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-4.6-2.2L4 14.5a1.6 1.6 0 0 1 2.5-2L8 14" />,
+  fit: <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  collapse: <path d="M15 4v5h5M9 20v-5H4M20 9l-6 6M4 15l6-6" />,
+  dl: <path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></>,
+  chat: <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />,
+  plusc: <><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></>,
+  home: <path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" />,
+  reset: <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5" />,
+};
+const I = ({ k }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[k]}</svg>
+);
+
+/* `code` in chat text */
+const Rich = ({ t }) => t.split('`').map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s));
+
+const unitLines = (units) => units.map((u, i) => `${i + 1}. ${u.title} · ${u.topics.length} ${u.topics.length === 1 ? 'topic' : 'topics'}`);
+const ai = (t, extra = {}) => ({ r: 'ai', t, ...extra });
+const idx = (s, units) => { const n = parseInt(s, 10) - 1; return n >= 0 && n < units.length ? n : -1; };
+
+/* ---------- chat brain: rule based, no network. Returns { patch, msgs } ---------- */
+function respond(a, text) {
+  const t = text.trim();
+  const l = t.toLowerCase();
+  const units = a.units;
+  const NEXT = { label: 'Next', say: 'next' };
+
+  const ingest = (body, name) => {
+    const parsed = parseUnits(body);
+    const first = body.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || '';
+    const guess = first && first.length <= 60 && !/^(unit|module|chapter|section)\b/i.test(first) ? first.replace(/^(syllabus|course)\s*[:\-]\s*/i, '') : '';
+    return {
+      patch: { syl: { name, text: body.slice(0, 6000) }, units: parsed, step: 'subject', studyId: null, openQ: null },
+      msgs: [
+        ai(parsed.length ? `Read ${name}. I found ${parsed.length} ${parsed.length === 1 ? 'unit' : 'units'}.` : `Read ${name}, but I could not find unit headings. You can add them yourself in the next step.`),
+        ai('What is this subject called?', { chips: guess ? [{ label: guess, say: guess }] : [] }),
+      ],
+    };
+  };
+
+  const showUnits = (patch, lead) => ({
+    patch: { ...patch, step: patch.step || a.step },
+    msgs: [
+      ai(lead, { list: unitLines(patch.units || units) }),
+      ai('Fix anything with `rename 2 to ...`, `remove 3`, `topics 1: a, b, c` or `add unit Title: topic, topic`. Press Next when the list is right.', { chips: [NEXT] }),
+    ],
+  });
+
+  /* start over from pasted text or the sample, at any step */
+  if (/^(try a )?sample( syllabus)?$/.test(l)) return ingest(SAMPLE, 'the sample syllabus');
+
+  if (a.step === 'syllabus') {
+    if (t.length >= 40) return ingest(t, 'your pasted text');
+    return { patch: {}, msgs: [ai('Upload a PDF or text file with the + button, or paste the syllabus text here.', { chips: [{ label: 'Try a sample syllabus', say: 'sample' }] })] };
+  }
+
+  if (a.step === 'subject' && !/^(next|skip)$/.test(l)) {
+    const name = t.replace(/^subject\s*[:\-]?\s*/i, '').slice(0, 80);
+    return showUnits({ subject: name, step: 'units', units }, units.length ? `Subject: ${name}. Here are the units I found:` : `Subject: ${name}. No units yet, so add them one by one.`);
+  }
+  if (a.step === 'subject') return showUnits({ subject: a.subject || 'My subject', step: 'units', units }, 'Here are the units:');
+
+  /* editing commands work in every later step */
+  let m;
+  if ((m = t.match(/^subject\s*(?:to|:|-)?\s*(.+)$/i))) return { patch: { subject: m[1].slice(0, 80) }, msgs: [ai(`Subject is now ${m[1]}.`)] };
+  if ((m = t.match(/^rename\s+(\d+)\s+(?:to|as)?\s*(.+)$/i))) {
+    const i = idx(m[1], units);
+    if (i < 0) return { patch: {}, msgs: [ai(`There is no unit ${m[1]}.`)] };
+    return { patch: { units: units.map((u, k) => (k === i ? { ...u, title: m[2] } : u)) }, msgs: [ai(`Unit ${i + 1} is now ${m[2]}.`)] };
+  }
+  if ((m = t.match(/^(?:remove|delete)\s+(?:unit\s+)?(\d+)$/i))) {
+    const i = idx(m[1], units);
+    if (i < 0) return { patch: {}, msgs: [ai(`There is no unit ${m[1]}.`)] };
+    const rest = units.filter((_, k) => k !== i);
+    return { patch: { units: rest, studyId: a.studyId === units[i].id ? null : a.studyId }, msgs: [ai(`Removed ${units[i].title}. ${rest.length} left.`)] };
+  }
+  if ((m = t.match(/^topics\s+(\d+)\s*[:\-]?\s*(.+)$/i))) {
+    const i = idx(m[1], units);
+    if (i < 0) return { patch: {}, msgs: [ai(`There is no unit ${m[1]}.`)] };
+    const topics = m[2].split(/[,;]/).map((s) => s.trim()).filter(Boolean).slice(0, 12);
+    return { patch: { units: units.map((u, k) => (k === i ? { ...u, topics } : u)), openQ: null }, msgs: [ai(`Unit ${i + 1} now has ${topics.length} topics.`)] };
+  }
+  if ((m = t.match(/^add\s+(?:a\s+)?unit\s*[:\-]?\s*(.+)$/i))) {
+    const [title, ...rest] = m[1].split(':');
+    const topics = rest.join(':').split(/[,;]/).map((s) => s.trim()).filter(Boolean).slice(0, 12);
+    const u = { id: newId(), title: title.trim(), topics };
+    return { patch: { units: [...units, u], step: a.step === 'syllabus' ? 'units' : a.step }, msgs: [ai(`Added unit ${units.length + 1}: ${u.title}.`)] };
+  }
+  if ((m = l.match(/^(?:study|open)\s+(?:unit\s+)?(\d+)$/)) && a.step === 'study') {
+    const i = idx(m[1], units);
+    if (i >= 0) return { patch: { studyId: units[i].id, openQ: null }, msgs: [ai(`Opened unit ${i + 1}.`)] };
+  }
+  if ((m = l.match(/\b(short|long|mixed)\b/)) && (a.step === 'style' || a.step === 'study') && /style|question|marks|^(short|long|mixed)/.test(l)) {
+    const patch = { style: m[1], openQ: null };
+    return a.step === 'style'
+      ? { patch, msgs: [ai(`Questions will be ${STYLE_LABEL[m[1]]}. Ready to build your study workspace?`, { chips: [{ label: 'Finalize', say: 'finalize' }] })] }
+      : { patch, msgs: [ai(`Switched to ${STYLE_LABEL[m[1]]}.`)] };
+  }
+
+  const go = /^(next|yes|ok(ay)?|looks good|good|continue|y)$/.test(l);
+  const fin = /^(finali[sz]e|done|build|start|go)$/.test(l);
+
+  if (a.step === 'units' && (go || fin)) {
+    if (!units.length) return { patch: {}, msgs: [ai('Add at least one unit first, for example `add unit Process Management: scheduling, threads`.')] };
+    return {
+      patch: { step: 'style' },
+      msgs: [ai('How should I set the practice questions?', { chips: Object.entries(STYLE_LABEL).map(([k, v]) => ({ label: v, say: `style ${k}` })) })],
+    };
+  }
+  if (a.step === 'style' && (go || fin)) return finalize(a);
+
+  if (a.step === 'study') {
+    return { patch: {}, msgs: [ai('Your workspace is ready. Tap a unit on the canvas to open it. You can still edit with `rename`, `remove`, `topics` or `add unit`, or say `style short` to change the questions.')] };
+  }
+  return { patch: {}, msgs: [ai('I did not catch that. Press Next to continue, or edit the units with `rename`, `remove`, `topics` or `add unit`.', { chips: [NEXT] })] };
+}
+
+function finalize(a) {
+  return {
+    patch: { step: 'study', studyId: a.units[0]?.id ?? null, openQ: null },
+    msgs: [ai('Done. Your study workspace is on the canvas. Each unit opens its summary and practice questions, and tapping a question shows its answer outline.')],
+  };
+}
+
+/* ---------- page ---------- */
+export default function AcademicsPage() {
+  const [app, setApp] = useState(load);
+  const [view, setView] = useState({ x: 40, y: 60, k: 1, anim: false });
+  const [tool, setTool] = useState('select');
+  const [chatOpen, setChatOpen] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const canvasRef = useRef(null);
+  const worldRef = useRef(null);
+  const logRef = useRef(null);
+  const fileRef = useRef(null);
+  const panRef = useRef(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  const { msgs, step, subject, units, style, syl, studyId, openQ } = app;
+  const seen = useMemo(() => new Set(app.seen), [app.seen]);
+  const patch = useCallback((p) => setApp((s) => ({ ...s, ...p })), []);
+  const unlocked = step === 'study';
+
+  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(app)); } catch { /* private mode */ } }, [app]);
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs.length, busy, chatOpen]);
+
+  /* ---------- canvas: layout, pan, zoom ---------- */
+  const study = unlocked ? units.find((u) => u.id === studyId) : null;
+  const rows = Math.max(1, Math.ceil(units.length / COLS));
+  const studyY = rows * UH + 40;
+
+  const inset = () => {
+    const el = canvasRef.current; if (!el) return { l: 0, b: 0, w: 800, h: 600 };
+    const w = el.clientWidth, h = el.clientHeight;
+    if (!chatOpen) return { l: 0, b: 0, w, h };
+    return w > 760 ? { l: 452, b: 0, w, h } : { l: 0, b: Math.round(h * 0.52), w, h };
+  };
+  const focus = useCallback((ids, maxK = 1, top = false) => {
+    const els = ids.map((id) => worldRef.current?.querySelector(`[data-f="${id}"]`)).filter(Boolean);
+    if (!els.length) return;
+    const x0 = Math.min(...els.map((e) => e.offsetLeft)), y0 = Math.min(...els.map((e) => e.offsetTop));
+    const x1 = Math.max(...els.map((e) => e.offsetLeft + e.offsetWidth)), y1 = Math.max(...els.map((e) => e.offsetTop + e.offsetHeight));
+    const v = inset();
+    const aw = v.w - v.l - 80, ah = v.h - v.b - 140;
+    const k = Math.max(0.12, Math.min(maxK, aw / (x1 - x0), top ? 9 : ah / (y1 - y0)));
+    const y = top ? 84 - y0 * k : 84 + (ah - (y1 - y0) * k) / 2 - y0 * k; // a tall study frame: fit the width, start at its top, scroll down by dragging
+    setView({ k, x: v.l + 40 + (aw - (x1 - x0) * k) / 2 - x0 * k, y, anim: true });
+  }, [chatOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const zoomAt = useCallback((f, cx, cy, anim = false) => {
+    setView((v) => {
+      const k = Math.max(0.1, Math.min(2.5, v.k * f));
+      return { k, x: cx - (cx - v.x) * (k / v.k), y: cy - (cy - v.y) * (k / v.k), anim };
+    });
+  }, []);
+  const zoomBtn = (f) => { const r = canvasRef.current.getBoundingClientRect(); zoomAt(f, r.width / 2, r.height / 2, true); };
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    const wheel = (e) => {
+      if (e.target.closest?.('.ac-scroll')) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0105), e.clientX - r.left, e.clientY - r.top);
+      else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY, anim: false }));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, [zoomAt]);
+
+  const down = (e) => {
+    if (e.button !== 0 || e.target.closest('.ac-frame button, .ac-frame a, .ac-frame input')) return;
+    panRef.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    canvasRef.current.classList.add('panning');
+  };
+  const move = (e) => {
+    const p = panRef.current; if (!p) return;
+    setView((v) => ({ ...v, x: p.vx + e.clientX - p.x, y: p.vy + e.clientY - p.y, anim: false }));
+  };
+  const up = () => { panRef.current = null; canvasRef.current?.classList.remove('panning'); };
+
+  /* fit when the layout first appears, and glide to the study frame when a unit opens */
+  const nFrames = (syl ? 1 : 0) + units.length;
+  const shownFrames = useRef(0);
+  useLayoutEffect(() => {
+    if (nFrames && !shownFrames.current) {
+      focus(['syl', ...units.map((u) => u.id)].filter((id) => id !== 'syl' || syl), 1);
+    } else if (nFrames > shownFrames.current && shownFrames.current) {
+      focus(['syl', ...units.map((u) => u.id)].filter((id) => id !== 'syl' || syl), 1);
+    }
+    shownFrames.current = nFrames;
+  }, [nFrames]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (study) focus(['study'], 1, true); }, [studyId, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- chat ---------- */
+  const send = (raw, label) => {
+    const v = (raw ?? text).trim();
+    if (!v) return;
+    setText('');
+    setApp((s) => {
+      const clearChips = s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m));
+      const out = respond(s, v);
+      return { ...s, ...out.patch, msgs: [...clearChips, { r: 'me', t: v.length > 220 ? `${v.slice(0, 220)}…` : v }, ...out.msgs] };
+    });
+  };
+
+  const addMsgs = (list, p = {}) => setApp((s) => ({ ...s, ...p, msgs: [...s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m)), ...list] }));
+
+  const readFile = async (file) => {
+    if (!file) return;
+    addMsgs([{ r: 'me', t: file.name }]);
+    setBusy(true);
+    try {
+      const name = file.name;
+      let body = '';
+      if (/\.pdf$/i.test(name) || file.type === 'application/pdf') {
+        const { pdfText } = await import('./pdfText.js');
+        body = await pdfText(file);
+      } else if (/\.(txt|md|csv|text)$/i.test(name) || file.type.startsWith('text/')) {
+        body = await file.text();
+      } else {
+        addMsgs([ai('I can read PDF and text files. For a Word file or a photo, paste the syllabus text here.')]);
+        return;
+      }
+      if (body.trim().length < 40) { addMsgs([ai('I could not find any text in that file. It may be a scan. Paste the text here instead.')]); return; }
+      const out = respond({ ...app, step: 'syllabus' }, body.trim());
+      /* respond() reads the pasted text; keep the real file name */
+      out.patch.syl = { name, text: body.slice(0, 6000) };
+      out.msgs[0] = ai(`Read ${name}. ${out.patch.units.length ? `I found ${out.patch.units.length} ${out.patch.units.length === 1 ? 'unit' : 'units'}.` : 'I could not find unit headings, so you can add them yourself in the next step.'}`);
+      addMsgs(out.msgs, out.patch);
+    } catch {
+      addMsgs([ai('I could not read that file. Try a text file, or paste the syllabus here.')]);
+    } finally { setBusy(false); }
+  };
+
+  const onDrop = (e) => { e.preventDefault(); setDrag(false); readFile(e.dataTransfer.files?.[0]); };
+
+  /* ---------- actions ---------- */
+  const openUnit = (u) => { patch({ studyId: u.id, openQ: null }); };
+  const toggleQ = (q) => setApp((s) => ({ ...s, openQ: s.openQ === q.id ? null : q.id, seen: s.seen.includes(q.id) ? s.seen : [...s.seen, q.id] }));
+  const reset = () => { if (window.confirm('Start a new subject? This clears the current one.')) { setApp({ ...FRESH, msgs: [WELCOME] }); shownFrames.current = 0; setView({ x: 40, y: 60, k: 1, anim: true }); setMenuOpen(false); } };
+  const exportMd = () => {
+    const blob = new Blob([toMarkdown(subject, units, style)], { type: 'text/markdown' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `${(subject || 'study-pack').replace(/[^\w]+/g, '-').toLowerCase()}.md`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setMenuOpen(false);
+  };
+
+  const questions = useMemo(() => (study ? generateQuestions(subject, study, style) : []), [study, subject, style]);
+  const summary = useMemo(() => (study ? generateSummary(subject, study, units.indexOf(study) + 1) : null), [study, subject, units]);
+  const activeQ = questions.find((q) => q.id === openQ);
+  const sx = Math.round(view.x), sy = Math.round(view.y);
+  const gs = 24 * view.k;
+
+  return (
+    <div className="ac-page">
+      {/* ---------- top bar ---------- */}
+      <header className="ac-top">
+        <div className="ac-menuwrap">
+          <button type="button" className="ac-btn sq" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu" aria-expanded={menuOpen}><I k="menu" /></button>
+          {menuOpen && (
+            <>
+              <div className="ac-away" onClick={() => setMenuOpen(false)} />
+              <div className="ac-drop" role="menu">
+                <a href="/menu" role="menuitem"><I k="home" />Back to menu</a>
+                <button type="button" role="menuitem" onClick={exportMd} disabled={!units.length}><I k="dl" />Export study pack</button>
+                <button type="button" role="menuitem" onClick={reset}><I k="reset" />New subject</button>
+              </div>
+            </>
+          )}
+        </div>
+        <h1 className="ac-name">{subject || 'Academics'}<span>{unlocked ? 'Study workspace' : 'Set up'}</span></h1>
+        <div className="ac-right">
+          <button type="button" className="ac-btn pill" onClick={exportMd} disabled={!units.length}><I k="dl" /><span>Export</span></button>
+          <ThemeToggle />
+        </div>
+      </header>
+
+      {/* ---------- canvas ---------- */}
+      <main
+        ref={canvasRef}
+        className={`ac-canvas t-${tool}${drag ? ' drop' : ''}`}
+        style={{ '--ox': `${sx}px`, '--oy': `${sy}px`, '--gs': `${gs}px` }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
+      >
+        {!nFrames && (
+          <div className="ac-empty">
+            <div className="ac-empty-i"><I k="file" /></div>
+            <b>A blank canvas</b>
+            <span>Drop your syllabus here, or tell KARNA in the chat.</span>
+          </div>
+        )}
+        <div ref={worldRef} className={`ac-world${view.anim ? ' anim' : ''}`} style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})` }}>
+          {syl && (
+            <section className="ac-frame ac-syl" data-f="syl" style={{ left: 0, top: 0, width: 340 }}>
+              <h2><I k="file" />Syllabus</h2>
+              <p className="ac-fn">{syl.name}</p>
+              <pre>{syl.text.slice(0, 700)}{syl.text.length > 700 ? '\n…' : ''}</pre>
+            </section>
+          )}
+
+          {units.map((u, i) => {
+            const done = generateQuestions(subject, u, style).filter((q) => seen.has(q.id)).length;
+            const tot = generateQuestions(subject, u, style).length;
+            const on = studyId === u.id && unlocked;
+            return (
+              <section key={u.id} data-f={u.id} className={`ac-frame ac-unit${on ? ' on' : ''}`} style={{ left: UX + (i % COLS) * (CW + GAP), top: Math.floor(i / COLS) * UH, width: CW, height: CH, '--i': i }}>
+                <span className="ac-un">Unit {i + 1}</span>
+                <h3>{u.title}</h3>
+                <ul>
+                  {(u.topics.length ? u.topics : ['No topics yet']).slice(0, 4).map((t) => <li key={t}>{t}</li>)}
+                  {u.topics.length > 4 && <li className="more">+{u.topics.length - 4} more</li>}
+                </ul>
+                <div className="ac-foot">
+                  {unlocked ? (
+                    <>
+                      <button type="button" className="ac-study" onClick={() => openUnit(u)}>{on ? 'Open' : 'Study'}</button>
+                      <span className="ac-prog">{done}/{tot} reviewed</span>
+                    </>
+                  ) : <span className="ac-prog">Locked until you finalize</span>}
+                </div>
+              </section>
+            );
+          })}
+
+          {study && summary && (
+            <section className="ac-frame ac-study-f" data-f="study" style={{ left: UX, top: studyY, width: SW }}>
+              <header>
+                <div className="ac-hrow">
+                  <span className="ac-un">Unit {units.indexOf(study) + 1} of {units.length}</span>
+                  <div className="ac-pills" role="group" aria-label="Switch unit">
+                    {units.map((u, i) => (
+                      <button type="button" key={u.id} className={u.id === study.id ? 'on' : ''} onClick={() => openUnit(u)} aria-label={`Unit ${i + 1}: ${u.title}`} aria-pressed={u.id === study.id} title={u.title}>{i + 1}</button>
+                    ))}
+                  </div>
+                </div>
+                <h2>{study.title}</h2>
+              </header>
+              <div className="ac-cols">
+                <div className="ac-sum">
+                  <h4>Summary</h4>
+                  <p>{summary.intro}</p>
+                  <ul>
+                    {summary.points.map((p) => <li key={p.topic}><b>{p.topic}</b><span>{p.note}</span></li>)}
+                  </ul>
+                  <h5>Quick revision</h5>
+                  <ol>{summary.revise.map((r) => <li key={r}>{r}</li>)}</ol>
+                </div>
+                <div className="ac-qs">
+                  <h4>Questions <small>{questions.length}</small></h4>
+                  <ul>
+                    {questions.map((q, n) => {
+                      const o = q.id === openQ;
+                      return (
+                        <li key={q.id} className={o ? 'open' : ''}>
+                          <button type="button" className="ac-q" aria-expanded={o} onClick={() => toggleQ(q)}>
+                            <em>{seen.has(q.id) ? <I k="check" /> : n + 1}</em>
+                            <span>{q.text}</span>
+                            <i>{q.marks}m</i>
+                          </button>
+                          {o && (
+                            <div className="ac-ans">
+                              <p className="ac-ans-h">Answer outline <small>about {q.minutes} min</small></p>
+                              <ol>{q.steps.map(([a, b]) => <li key={a}><b>{a}</b>{b}</li>)}</ol>
+                              {(() => {
+                                const rel = questions.filter((r) => r.id !== q.id && r.topic === q.topic).slice(0, 3);
+                                return rel.length ? (
+                                  <div className="ac-rel"><small>Related</small>{rel.map((r) => <button type="button" key={r.id} onClick={() => toggleQ(r)}>{r.text}</button>)}</div>
+                                ) : null;
+                              })()}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </div>
+              <p className="ac-note">Outlines show how to structure each answer. Full model answers will come from KARNA once it is connected.</p>
+            </section>
+          )}
+        </div>
+        {drag && <div className="ac-dropmsg">Drop to read this syllabus</div>}
+      </main>
+
+      {/* ---------- tools ---------- */}
+      <nav className="ac-tools" aria-label="Canvas tools">
+        <button type="button" className={tool === 'select' ? 'on' : ''} onClick={() => setTool('select')} aria-label="Select" title="Select"><I k="select" /></button>
+        <button type="button" className={tool === 'hand' ? 'on' : ''} onClick={() => setTool('hand')} aria-label="Hand, drag to move" title="Hand"><I k="hand" /></button>
+        <i />
+        <button type="button" onClick={() => nFrames && focus(['syl', ...units.map((u) => u.id), ...(study ? ['study'] : [])].filter((id) => id !== 'syl' || syl), 1)} aria-label="Fit to screen" title="Fit all"><I k="fit" /></button>
+        <button type="button" onClick={() => zoomBtn(1.25)} aria-label="Zoom in" title="Zoom in"><I k="plus" /></button>
+        <button type="button" onClick={() => zoomBtn(0.8)} aria-label="Zoom out" title="Zoom out"><I k="minus" /></button>
+      </nav>
+      <div className="ac-zoom" aria-live="off">{Math.round(view.k * 100)}%</div>
+
+      {/* ---------- chat ---------- */}
+      {!chatOpen && <button type="button" className="ac-chatfab" onClick={() => setChatOpen(true)} aria-label="Open chat"><I k="chat" /></button>}
+      <aside className={`ac-chat${chatOpen ? '' : ' shut'}`} aria-label="KARNA chat">
+        <header>
+          <span className="ac-badge"><i />KARNA</span>
+          <div className="ac-steps" aria-label={`Step ${STEPS.indexOf(step) + 1} of ${STEPS.length}`}>
+            {STEPS.map((s, i) => <b key={s} className={i <= STEPS.indexOf(step) ? 'on' : ''} />)}
+          </div>
+          <button type="button" className="ac-x" onClick={() => setChatOpen(false)} aria-label="Collapse chat"><I k="collapse" /></button>
+        </header>
+        <div className="ac-log" ref={logRef}>
+          {msgs.map((m, i) => (
+            <div key={i} className={`ac-msg ${m.r}`}>
+              <p><Rich t={m.t} /></p>
+              {m.list && <ol>{m.list.map((s) => <li key={s}>{s.replace(/^\d+\.\s/, '')}</li>)}</ol>}
+              {m.chips && (
+                <div className="ac-chips">{m.chips.map((c) => <button type="button" key={c.label} onClick={() => send(c.say, c.label)}>{c.label}</button>)}</div>
+              )}
+            </div>
+          ))}
+          {busy && <div className="ac-msg ai"><p className="ac-dots"><i /><i /><i /></p></div>}
+        </div>
+        <form className="ac-in" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <textarea
+            rows={1} value={text} onChange={(e) => setText(e.target.value)} placeholder={step === 'syllabus' ? 'Paste your syllabus, or press +' : 'Message KARNA'}
+            aria-label="Message KARNA" onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+          />
+          <div className="ac-in-r">
+            <button type="button" className="ac-attach" onClick={() => fileRef.current?.click()} aria-label="Upload syllabus"><I k="clip" /><span>Upload</span></button>
+            <input ref={fileRef} type="file" accept=".pdf,.txt,.md,.csv,text/*,application/pdf" hidden onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ''; }} />
+            <button type="submit" className="ac-send" disabled={!text.trim()} aria-label="Send"><I k="send" /></button>
+          </div>
+        </form>
+      </aside>
+    </div>
+  );
+}

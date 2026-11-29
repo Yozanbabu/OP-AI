@@ -78,28 +78,26 @@ const GROUPS = [
   {
     label: 'Menu',
     items: [
-      { id: 'today', label: 'Today', href: '/today', icon: 'sun' },
-      { id: 'karna', label: 'KARNA', href: '/karna', icon: 'sparkles' },
-      { id: 'plan', label: 'Plan', href: '/plan', icon: 'calendar' },
+      { id: 'today', label: 'Today', href: '/today', icon: 'sun', ready: true },
+      { id: 'karna', label: 'KARNA', href: '/karna', icon: 'sparkles', ready: true },
     ],
   },
   {
     label: 'Work',
     items: [
-      { id: 'internship', label: 'Internship', href: '/internship', icon: 'briefcase' },
-      { id: 'hackathons', label: 'Hackathons', href: '/hackathons', icon: 'bolt' },
-      { id: 'programs', label: 'Programs', href: '/programs', icon: 'cap' },
-      { id: 'projects', label: 'Projects', href: '/projects', icon: 'folder' },
-      { id: 'resume', label: 'Resume', href: '/resume', icon: 'file' },
-      { id: 'academics', label: 'Academics', href: '/academics', icon: 'book' },
+      { id: 'internship', label: 'IIT Mail', href: '/iit-mail', icon: 'briefcase', ready: true },
+      { id: 'hackathons', label: 'Hackathons', href: '/hackathons', icon: 'bolt', ready: true },
+      { id: 'programs', label: 'Programs', href: '/programs', icon: 'cap', ready: true },
+      { id: 'projects', label: 'Projects', href: '/projects', icon: 'folder', ready: true },
+      { id: 'resume', label: 'Resume Lab', href: '/resume', icon: 'file', ready: true },
+      { id: 'academics', label: 'Academics', href: '/academics', icon: 'book', ready: true },
     ],
   },
   {
     label: 'More',
     items: [
-      { id: 'review', label: 'Review', href: '/review', icon: 'chart' },
-      { id: 'feedback', label: 'Feedback', href: '/feedback', icon: 'feedback' },
-      { id: 'home', label: 'Home page', href: '/', icon: 'home' },
+      { id: 'feedback', label: 'Feedback', href: '/feedback', icon: 'chart', ready: true },
+      { id: 'home', label: 'Home page', href: '/', icon: 'home', ready: true },
       { id: 'logout', label: 'Log out', href: '/login?out=1', icon: 'logout', danger: true },
     ],
   },
@@ -175,10 +173,21 @@ export default function MenuNav({ initial = 'today', onSelect, navigate = false 
     setActive(item.id);
   };
 
+  /* Cursor spotlight + a gentle 3D tilt toward the pointer. */
   const onPointerMove = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
-    e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    el.style.setProperty('--mx', `${x}px`);
+    el.style.setProperty('--my', `${y}px`);
+    el.style.setProperty('--ry', `${(x / r.width - 0.5) * 10}deg`);
+    el.style.setProperty('--rx', `${-(y / r.height - 0.5) * 10}deg`);
+  };
+
+  const onPointerLeave = (e) => {
+    e.currentTarget.style.setProperty('--rx', '0deg');
+    e.currentTarget.style.setProperty('--ry', '0deg');
   };
 
   /* Arrow keys / Home / End move focus; up/down jump to the nearest item in the next row. */
@@ -230,16 +239,28 @@ export default function MenuNav({ initial = 'today', onSelect, navigate = false 
                 style={{ '--i': it.i }}
                 onClick={(e) => onClick(e, it)}
                 onPointerMove={onPointerMove}
+                onPointerLeave={onPointerLeave}
               >
-                <svg className="mnav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  {ICONS[it.icon]}
-                </svg>
+                <span className="mnav-chip">
+                  <svg className="mnav-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    {ICONS[it.icon]}
+                  </svg>
+                </span>
                 <span className="mnav-text">{it.label}</span>
+                {it.ready && (
+                  <span className="mnav-ready" title="Ready">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                    <span className="mnav-sr">Ready</span>
+                  </span>
+                )}
               </a>
             ))}
           </div>
         </section>
       ))}
+      <p className="mnav-hint" aria-hidden="true">
+        <kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd> to move <span>&middot;</span> <kbd>Enter</kbd> to open
+      </p>
     </nav>
   );
 }

@@ -1,0 +1,26 @@
+/* Light mode for the menu. Dark is the default in menu.css / menuNav.css. */
+.menu-page .menu-theme{position:absolute;top:calc(16px + env(safe-area-inset-top,0px));right:clamp(14px,3vw,32px);z-index:3;--tt-fg:#F5F2EB;--tt-line:rgba(245,242,235,.16);--tt-line2:rgba(245,242,235,.4);--tt-bg:rgba(255,255,255,.06)}
+html[data-theme=light]{color-scheme:light}
+html[data-theme=light] body{background:#F6F2EA;color:#1B1917}
+html[data-theme=light] .menu-theme{--tt-fg:#1B1917;--tt-line:rgba(27,25,23,.16);--tt-line2:rgba(27,25,23,.4);--tt-bg:rgba(255,255,255,.6)}
+html[data-theme=light] .menu-bg i:nth-child(1){background:rgba(255,184,110,.5)}
+html[data-theme=light] .menu-bg i:nth-child(2){background:rgba(120,150,255,.3)}
+html[data-theme=light] .menu-bg i:nth-child(3){background:rgba(200,150,255,.3)}
+html[data-theme=light] .menu-bg .follow{background:radial-gradient(480px circle at var(--px) var(--py),rgba(255,190,120,.3),transparent 70%)}
+html[data-theme=light] .menu-bg .grain{opacity:.05;mix-blend-mode:multiply}
+html[data-theme=light] .menu-bg .vignette{background:radial-gradient(ellipse at center,transparent 55%,rgba(150,110,60,.14) 100%)}
+html[data-theme=light] .menu-brand{color:#57514A}
+html[data-theme=light] .menu-head h1 em{background:linear-gradient(100deg,#C2410C,#1B1917 70%);-webkit-background-clip:text;background-clip:text}
+html[data-theme=light] .menu-head p{color:#6B645A}
+html[data-theme=light] .mnav{--cream:#1B1917;--ink:#F5F2EB;--line:rgba(27,25,23,.12);--line2:rgba(27,25,23,.3);--mute:#57514A;--danger:#BE123C}
+html[data-theme=light] .mnav-pill{background:linear-gradient(180deg,#2B2723,#1B1917);box-shadow:0 22px 40px -16px rgba(120,70,20,.45),0 8px 20px -8px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.12) inset}
+html[data-theme=light] .mnav-pill::after{background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.25) 50%,transparent 65%)}
+html[data-theme=light] .mnav-item{--spot:217,119,6;background:linear-gradient(150deg,rgba(255,255,255,.8),rgba(255,255,255,.4));box-shadow:0 1px 0 #fff inset,0 10px 24px -16px rgba(60,40,10,.35)}
+html[data-theme=light] .mnav-item:hover{box-shadow:0 1px 0 #fff inset,0 22px 32px -16px rgba(60,40,10,.4)}
+html[data-theme=light] .mnav-item.danger{--spot:225,29,72}
+html[data-theme=light] .mnav-item.is-active{background:transparent;box-shadow:none;color:#F5F2EB}
+html[data-theme=light] .mnav-chip{background:rgba(27,25,23,.06);border-color:rgba(27,25,23,.08)}
+html[data-theme=light] .mnav-item.is-active .mnav-chip,html[data-theme=light] .mnav-item.is-active:hover .mnav-chip{background:rgba(245,242,235,.14);border-color:rgba(245,242,235,.18)}
+html[data-theme=light] .mnav-hint{color:rgba(87,81,74,.7)}
+html[data-theme=light] .mnav-hint kbd{background:rgba(255,255,255,.6)}
+html[data-theme=light] .mnav-item:focus-visible{outline-color:#1B1917}
