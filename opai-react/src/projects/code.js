@@ -1,6 +1,11 @@
 /* Prompt builder for the Projects page. Pure functions, no UI. */
+/*https://chatgpt.com/
+
 
 export const TOOLS = {
+  Perplexity AI: { name: `Perplexity AI`, url: (q) => `https://www.perplexity.ai/?q=${encodeURIComponent(q)}` },
+
+
   claude: { name: 'Claude', url: (q) => `https://claude.ai/new?q=${encodeURIComponent(q)}` },
   chatgpt: { name: 'ChatGPT', url: (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}` },
   gemini: { name: 'Gemini', url: () => 'https://gemini.google.com/app' },
