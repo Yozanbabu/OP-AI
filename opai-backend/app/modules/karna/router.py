@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from ...core.auth import current_uid
 from ...db import get_db
-from ...models import Conversation, Message
+from ...models import Conversation, Message 
+
 
 router = APIRouter(prefix="/karna", tags=["karna"])
 
@@ -65,7 +66,7 @@ def send(conv_id: str, body: MsgIn, uid: str = Depends(current_uid), db: Session
     reply = Message(conversation_id=c.id, user_id=uid, role="assistant", content="(KARNA model not connected yet)")
     db.add_all([user_msg, reply])
     db.commit()
-    return [user_msg, reply]
+    return [user_msg, reply]  
 
 
 @router.delete("/conversations/{conv_id}", status_code=204)
