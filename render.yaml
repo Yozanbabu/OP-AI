@@ -24,7 +24,7 @@ services:
         value: no-cache
     envVars:
       - key: NODE_VERSION
-        value: 20
+        value: 22
       - key: VITE_SUPABASE_URL
         sync: false
       - key: VITE_SUPABASE_PUBLISHABLE_KEY
@@ -70,3 +70,10 @@ services:
         sync: false
       - key: R2_BUCKET
         sync: false
+
+      # Add GROQ_API_KEY and/or GEMINI_API_KEY in the backend dashboard.
+      # Model IDs can be overridden there; do not set provider keys on the static site.
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

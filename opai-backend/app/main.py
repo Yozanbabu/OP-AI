@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import models  # noqa: F401  (registers tables)
 from .core.config import get_settings
 from .db import Base, engine
+from .modules.academics.ai import router as academics_ai
 from .modules.academics.router import router as academics
 from .modules.account.router import router as account
 from .modules.gmail.router import router as gmail
@@ -26,7 +27,7 @@ app = FastAPI(title="OPAI API", lifespan=lifespan,
               docs_url="/docs" if s.app_env != "production" else None, redoc_url=None, openapi_url=None if s.app_env == "production" else "/openapi.json")
 app.add_middleware(CORSMiddleware, allow_origins=[s.frontend_url], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
-for r in (account, userdata, gmail, karna, academics, storage):
+for r in (account, userdata, gmail, karna, academics, academics_ai, storage):
     app.include_router(r)
 
 

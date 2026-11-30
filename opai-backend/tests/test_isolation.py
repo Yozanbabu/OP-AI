@@ -69,9 +69,11 @@ def test_subjects_isolated(c):
     assert c.get("/academics/subjects", headers=A).json()[0]["name"] == "DSA"
 
 
-def test_chats_isolated(c):
+def test_chats_isolated(c, monkeypatch):
+    from app.core import llm
+    monkeypatch.setattr(llm, "complete", lambda prompt: "mock reply")
     cid = c.post("/karna/conversations", headers=A).json()["id"]
-    c.post(f"/karna/conversations/{cid}/messages", json={"content": "my secret"}, headers=A)
+    assert c.post(f"/karna/conversations/{cid}/messages", json={"content": "my secret"}, headers=A).status_code == 201
     assert c.get("/karna/conversations", headers=B).json() == []
     assert c.get(f"/karna/conversations/{cid}/messages", headers=B).status_code == 404
     assert c.post(f"/karna/conversations/{cid}/messages", json={"content": "x"}, headers=B).status_code == 404

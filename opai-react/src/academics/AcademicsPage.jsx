@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './academics.css';
+import { api } from '../lib/api.js';
+import { stream } from '../lib/stream.js';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
 import { generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
@@ -25,7 +27,7 @@ const WELCOME = {
   t: "Hi, I'm KARNA. Let's set up a subject. Upload your syllabus with the + button (PDF or text), drop it on the canvas, or paste it here.",
   chips: [{ label: 'Try a sample syllabus', say: 'sample' }],
 };
-const FRESH = { msgs: [WELCOME], step: 'syllabus', subject: '', units: [], style: 'mixed', syl: null, studyId: null, openQ: null, seen: [] };
+const FRESH = { msgs: [WELCOME], step: 'syllabus', subject: '', units: [], style: 'mixed', syl: null, studyId: null, openQ: null, seen: [], packs: {} };
 
 const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.msgs ? { ...FRESH, ...s } : FRESH; } catch { return FRESH; } };
 
@@ -172,6 +174,13 @@ export default function AcademicsPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState('');
+  const [packBusy, setPackBusy] = useState(false);
+  const [packError, setPackError] = useState('');
+  const running = useRef(false);
+  const packRunning = useRef(false);
+  const controller = useRef(null);
+  useEffect(() => () => controller.current?.abort(), []);
   const [drag, setDrag] = useState(false);
   const canvasRef = useRef(null);
   const worldRef = useRef(null);
@@ -187,7 +196,7 @@ export default function AcademicsPage() {
   const unlocked = step === 'study';
 
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(app)); } catch { /* private mode */ } }, [app]);
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs.length, busy, chatOpen]);
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs.length, busy, live, chatOpen]);
 
   /* ---------- canvas: layout, pan, zoom ---------- */
   const study = unlocked ? units.find((u) => u.id === studyId) : null;
@@ -259,62 +268,99 @@ export default function AcademicsPage() {
   useLayoutEffect(() => { if (study) focus(['study'], 1, true); }, [studyId, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- chat ---------- */
-  const send = (raw, label) => {
+  const addMsgs = (list, p = {}) => setApp((s) => ({ ...s, ...p, msgs: [...s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m)), ...list] }));
+  const context = (u) => ({ subject: subject.slice(0,160), unit: { title: u.title.slice(0,240), topics: u.topics.slice(0,20).map(t => t.slice(0,240)) }, style });
+  const ingest = async (body, name) => {
+    const out = respond({ ...app, step: 'syllabus' }, body.trim());
+    out.patch.syl = { name, text: body.slice(0, 14000) };
+    out.patch.packs = {}; out.patch.seen = [];
+    try {
+      const parsed = await api('/academics/ai/parse', { method: 'POST', body: { text: body.trim().slice(0,14000) }, timeout: 120000 });
+      if (!parsed.units.length) throw new Error('No units found');
+      out.patch.units = parsed.units.map(u => ({ ...u, id: newId() }));
+      out.msgs = [ai(`AI extracted ${parsed.units.length} units from ${name}. Review them before continuing.`), ai('What is this subject called?', { chips: parsed.subject ? [{label: parsed.subject, say: parsed.subject}] : [] })];
+    } catch {
+      out.msgs.unshift(ai('AI parsing unavailable. Using the local syllabus parser instead; review the units.'));
+    }
+    if (body.trim().length > 14000) out.msgs.unshift(ai('AI parsing is limited to the first 14,000 characters. Review all units against the original syllabus.'));
+    addMsgs(out.msgs, out.patch);
+  };
+  const send = async (raw) => {
     const v = (raw ?? text).trim();
-    if (!v) return;
+    if (!v || running.current || packRunning.current) return;
     setText('');
-    setApp((s) => {
-      const clearChips = s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m));
-      const out = respond(s, v);
-      return { ...s, ...out.patch, msgs: [...clearChips, { r: 'me', t: v.length > 220 ? `${v.slice(0, 220)}…` : v }, ...out.msgs] };
-    });
+    const sample = /^(try a )?sample( syllabus)?$/i.test(v);
+    if (sample || (step === 'syllabus' && v.length >= 40)) {
+      running.current = true; setBusy(true); addMsgs([{r:'me',t: sample ? v : v.slice(0,220)}]);
+      try { await ingest(sample ? SAMPLE : v, sample ? 'the sample syllabus' : 'your pasted text'); }
+      finally { running.current = false; setBusy(false); }
+      return;
+    }
+    const out = respond(app, v);
+    const command = /^(?:subject\s*(?:to|:|-)|rename\s+\d|(?:remove|delete)\s+(?:unit\s+)?\d|topics\s+\d|add\s+(?:a\s+)?unit|(?:study|open)\s+(?:unit\s+)?\d|style\s+(?:mixed|short|long))\b/i.test(v) || /^(short|long|mixed)$/i.test(v);
+    if (step !== 'study' || command || Object.keys(out.patch).length) {
+      addMsgs([{r:'me',t:v}, ...out.msgs], out.patch); return;
+    }
+    if (!study) { addMsgs([{r:'me',t:v}, ai('Select a unit first.')]); return; }
+    running.current = true; setBusy(true); setLive(''); addMsgs([{r:'me',t:v}]);
+    const ctl = new AbortController(); controller.current = ctl;
+    let answer = '';
+    try {
+      await stream('/academics/ai/chat/stream', { ...context(study), question: v.slice(0,8000), history: msgs.slice(-8).map(m=>({role:m.r === 'ai' ? 'assistant' : 'user', content:m.t.slice(0,1200)})) }, delta => { answer += delta; setLive(answer); }, ctl.signal);
+      addMsgs([ai(answer)]);
+    } catch(e) { addMsgs([ai(ctl.signal.aborted ? 'Reply stopped.' : `AI unavailable: ${e.message}. Local study outlines remain available.`)]); }
+    finally { controller.current = null; setLive(''); running.current = false; setBusy(false); }
   };
 
-  const addMsgs = (list, p = {}) => setApp((s) => ({ ...s, ...p, msgs: [...s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m)), ...list] }));
-
   const readFile = async (file) => {
-    if (!file) return;
-    addMsgs([{ r: 'me', t: file.name }]);
-    setBusy(true);
+    if (!file || running.current || packRunning.current) return;
+    running.current = true; setBusy(true); addMsgs([{ r: 'me', t: file.name }]);
     try {
-      const name = file.name;
+      if (file.size > 25 * 1024 * 1024) throw new Error('File exceeds 25 MB.');
       let body = '';
-      if (/\.pdf$/i.test(name) || file.type === 'application/pdf') {
-        const { pdfText } = await import('./pdfText.js');
-        body = await pdfText(file);
-      } else if (/\.(txt|md|csv|text)$/i.test(name) || file.type.startsWith('text/')) {
-        body = await file.text();
-      } else {
-        addMsgs([ai('I can read PDF and text files. For a Word file or a photo, paste the syllabus text here.')]);
-        return;
-      }
-      if (body.trim().length < 40) { addMsgs([ai('I could not find any text in that file. It may be a scan. Paste the text here instead.')]); return; }
-      const out = respond({ ...app, step: 'syllabus' }, body.trim());
-      /* respond() reads the pasted text; keep the real file name */
-      out.patch.syl = { name, text: body.slice(0, 6000) };
-      out.msgs[0] = ai(`Read ${name}. ${out.patch.units.length ? `I found ${out.patch.units.length} ${out.patch.units.length === 1 ? 'unit' : 'units'}.` : 'I could not find unit headings, so you can add them yourself in the next step.'}`);
-      addMsgs(out.msgs, out.patch);
-    } catch {
-      addMsgs([ai('I could not read that file. Try a text file, or paste the syllabus here.')]);
-    } finally { setBusy(false); }
+      if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        const { pdfText } = await import('./pdfText.js'); body = await pdfText(file);
+      } else if (/\.(txt|md|csv|text)$/i.test(file.name) || file.type.startsWith('text/')) body = await file.text();
+      else throw new Error('Use a PDF or text file.');
+      if (body.trim().length < 40) throw new Error('Not enough extractable text. For scanned PDFs, paste the syllabus text.');
+      await ingest(body, file.name);
+    } catch(e) { addMsgs([ai(e.message || 'Could not read the file.')]); }
+    finally { running.current = false; setBusy(false); }
   };
 
   const onDrop = (e) => { e.preventDefault(); setDrag(false); readFile(e.dataTransfer.files?.[0]); };
 
   /* ---------- actions ---------- */
-  const openUnit = (u) => { patch({ studyId: u.id, openQ: null }); };
+  const openUnit = (u) => { setPackError(''); patch({ studyId: u.id, openQ: null }); };
   const toggleQ = (q) => setApp((s) => ({ ...s, openQ: s.openQ === q.id ? null : q.id, seen: s.seen.includes(q.id) ? s.seen : [...s.seen, q.id] }));
-  const reset = () => { if (window.confirm('Start a new subject? This clears the current one.')) { setApp({ ...FRESH, msgs: [WELCOME] }); shownFrames.current = 0; setView({ x: 40, y: 60, k: 1, anim: true }); setMenuOpen(false); } };
+  const reset = () => { if (running.current || packRunning.current) return; if (window.confirm('Start a new subject? This clears the current one.')) { setApp({ ...FRESH, msgs: [WELCOME] }); shownFrames.current = 0; setView({ x: 40, y: 60, k: 1, anim: true }); setMenuOpen(false); } };
   const exportMd = () => {
-    const blob = new Blob([toMarkdown(subject, units, style)], { type: 'text/markdown' });
+    const md = units.map(u => {
+      const pack = app.packs?.[JSON.stringify([subject,u.id,u.title,u.topics,style])];
+      if (!pack) return toMarkdown(subject,[u],style);
+      return [`# ${subject} — ${u.title}`, 'AI-generated study pack', pack.summary.intro, ...pack.summary.points.map(p=>`- ${p.topic}: ${p.note}`), ...pack.summary.revise, ...pack.questions.flatMap(q=>[`## ${q.text} (${q.marks} marks)`,...q.steps.map(([a,b])=>`- ${a}: ${b}`)])].join('\n\n');
+    }).join('\n\n');
+    const blob = new Blob([md], { type: 'text/markdown' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = `${(subject || 'study-pack').replace(/[^\w]+/g, '-').toLowerCase()}.md`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     setMenuOpen(false);
   };
 
-  const questions = useMemo(() => (study ? generateQuestions(subject, study, style) : []), [study, subject, style]);
-  const summary = useMemo(() => (study ? generateSummary(subject, study, units.indexOf(study) + 1) : null), [study, subject, units]);
+  const packKey = (u) => JSON.stringify([subject,u.id,u.title,u.topics,style]);
+  const savedPack = study ? app.packs?.[packKey(study)] : null;
+  const questions = useMemo(() => study ? (savedPack ? savedPack.questions.map((q,i)=>({...q,id:`${study.id}:ai:${style}:${i}`,minutes:({2:3,5:8,10:18})[q.marks]})) : generateQuestions(subject, study, style)) : [], [study, subject, style, savedPack]);
+  const summary = useMemo(() => study ? (savedPack?.summary || generateSummary(subject, study, units.indexOf(study) + 1)) : null, [study, subject, units, savedPack]);
+  const generatePack = async () => {
+    if (!study || packRunning.current || running.current) return;
+    packRunning.current = true; setPackBusy(true); setPackError('');
+    const key = packKey(study);
+    try {
+      const result = await api('/academics/ai/study-pack', { method:'POST', body:context(study), timeout:120000 });
+      setApp(s => ({...s, openQ:null, packs:Object.fromEntries([...Object.entries(s.packs || {}).filter(([k])=>k!==key).slice(-9),[key,result]])}));
+    } catch(e) { setPackError(e.message); }
+    finally { packRunning.current = false; setPackBusy(false); }
+  };
   const activeQ = questions.find((q) => q.id === openQ);
   const sx = Math.round(view.x), sy = Math.round(view.y);
   const gs = 24 * view.k;
@@ -403,6 +449,8 @@ export default function AcademicsPage() {
                   </div>
                 </div>
                 <h2>{study.title}</h2>
+                <div className="ac-ai-bar"><span>{savedPack ? 'AI study pack' : 'Local study outlines'}</span><button type="button" onClick={generatePack} disabled={packBusy || busy}>{packBusy ? 'Generating…' : savedPack ? 'Regenerate AI pack' : 'Generate AI study pack'}</button></div>
+                {packError && <p className="ac-ai-error" role="alert">{packError}</p>}
               </header>
               <div className="ac-cols">
                 <div className="ac-sum">
@@ -428,7 +476,7 @@ export default function AcademicsPage() {
                           </button>
                           {o && (
                             <div className="ac-ans">
-                              <p className="ac-ans-h">Answer outline <small>about {q.minutes} min</small></p>
+                              <p className="ac-ans-h">{savedPack ? "Answer points" : "Answer outline"} <small>about {q.minutes} min</small></p>
                               <ol>{q.steps.map(([a, b]) => <li key={a}><b>{a}</b>{b}</li>)}</ol>
                               {(() => {
                                 const rel = questions.filter((r) => r.id !== q.id && r.topic === q.topic).slice(0, 3);
@@ -444,7 +492,7 @@ export default function AcademicsPage() {
                   </ul>
                 </div>
               </div>
-              <p className="ac-note">Outlines show how to structure each answer. Full model answers will come from KARNA once it is connected.</p>
+              <p className="ac-note">{savedPack ? "AI-generated practice material. Verify important facts against your syllabus." : "Local outlines are available offline. Generate an AI study pack for detailed answer points."}</p>
             </section>
           )}
         </div>
@@ -482,7 +530,7 @@ export default function AcademicsPage() {
               )}
             </div>
           ))}
-          {busy && <div className="ac-msg ai"><p className="ac-dots"><i /><i /><i /></p></div>}
+          {busy && <div className="ac-msg ai" role="status">{live ? <p className="ac-stream">{live}</p> : <p className="ac-dots"><i /><i /><i /></p>}</div>}
         </div>
         <form className="ac-in" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <textarea
@@ -490,9 +538,9 @@ export default function AcademicsPage() {
             aria-label="Message KARNA" onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
           />
           <div className="ac-in-r">
-            <button type="button" className="ac-attach" onClick={() => fileRef.current?.click()} aria-label="Upload syllabus"><I k="clip" /><span>Upload</span></button>
+            <button type="button" className="ac-attach" disabled={busy || packBusy} onClick={() => fileRef.current?.click()} aria-label="Upload syllabus"><I k="clip" /><span>Upload</span></button>
             <input ref={fileRef} type="file" accept=".pdf,.txt,.md,.csv,text/*,application/pdf" hidden onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ''; }} />
-            <button type="submit" className="ac-send" disabled={!text.trim()} aria-label="Send"><I k="send" /></button>
+            {live && <button type="button" className="ac-attach" onClick={() => controller.current?.abort()}>Stop</button>}<button type="submit" className="ac-send" disabled={!text.trim() || busy || packBusy} aria-label="Send"><I k="send" /></button>
           </div>
         </form>
       </aside>

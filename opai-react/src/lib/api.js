@@ -8,6 +8,8 @@ export const BASE = (RT.apiUrl || import.meta.env.VITE_API_URL || 'http://localh
 export async function api(path, { method = 'GET', body, timeout = 20000 } = {}) {
   const { data } = supabase ? await supabase.auth.getSession() : { data: {} };
   const token = data?.session?.access_token;
+  const owner = localStorage.getItem('opai_uid');
+  if (token && (!owner || data.session.user.id !== owner)) throw new Error('Account changed. Reload and sign in again.');
   if (!token) {
     window.location.replace('/login');
     throw new Error('Not signed in');

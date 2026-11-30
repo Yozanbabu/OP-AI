@@ -9,15 +9,17 @@ import { supabase } from './supabase.js';
    If the backend can't be reached at start, sync stays OFF for this visit so stale local data can never
    overwrite the account's data. Logout wipes the local copy (see session.js). */
 const SYNCED = /^opai-[a-z0-9-]+$/;
-const SKIP = new Set(['opai-theme']);
+const SKIP = new Set(['opai-theme', 'opai-karna-v1']);
 const isSynced = (k) => typeof k === 'string' && SYNCED.test(k) && !SKIP.has(k);
 
 let token = null;
+let owner = null;
 const pending = new Map(); // key -> raw JSON string
 let timer = null;
 const rawSet = Storage.prototype.setItem;
 
 async function put(key, raw, keepalive = false) {
+  if (!token || localStorage.getItem('opai_uid') !== owner) return false;
   let value;
   try { value = JSON.parse(raw); } catch { return true; } // not JSON: nothing to store
   try {
@@ -48,12 +50,24 @@ function queue(key, raw) {
 export async function startCloudSync() {
   const { data } = await supabase.auth.getSession();
   token = data?.session?.access_token || null;
-  if (!token) return false;
-  supabase.auth.onAuthStateChange((_e, session) => { token = session?.access_token || null; });
+  owner = data?.session?.user?.id || null;
+  if (!token || !owner || localStorage.getItem('opai_uid') !== owner) return false;
+  supabase.auth.onAuthStateChange((_e, session) => {
+    if (session?.user?.id !== owner) {
+      token = null; pending.clear(); clearTimeout(timer);
+      window.location.replace('/login');
+    } else token = session.access_token;
+  });
+  window.addEventListener('storage', e => {
+    if (e.key === 'opai_uid' && e.newValue !== owner) {
+      token = null; pending.clear(); clearTimeout(timer); window.location.replace('/login');
+    }
+  });
 
   let remote;
   try { remote = await api('/data', { timeout: 6000 }); } catch { return false; } // offline/unconfigured: stay local
 
+  if (!token || localStorage.getItem('opai_uid') !== owner) return false;
   const uploads = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const k = localStorage.key(i);
@@ -65,6 +79,7 @@ export async function startCloudSync() {
   uploads.forEach(([k, v]) => queue(k, v));
 
   Storage.prototype.setItem = function setItem(k, v) {
+    if (this === localStorage && isSynced(k) && (!token || localStorage.getItem('opai_uid') !== owner)) return;
     rawSet.call(this, k, v);
     if (this === localStorage && isSynced(k)) queue(k, String(v));
   };

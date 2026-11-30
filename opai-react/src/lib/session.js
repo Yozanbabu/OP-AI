@@ -19,7 +19,7 @@ export function clearUserCache() {
 export function adoptUser(user) {
   try {
     const prev = localStorage.getItem('opai_uid');
-    if (prev && prev !== user.id) clearUserCache();
+    if (prev !== user.id) clearUserCache();
     localStorage.setItem('opai_uid', user.id);
     localStorage.setItem('opai_sc_email', (user.email || '').toLowerCase());
     localStorage.setItem('opai_sc_photo', user.user_metadata?.avatar_url || '');

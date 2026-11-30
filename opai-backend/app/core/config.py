@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     token_encryption_key: str = ""  # Fernet key; encrypts Gmail refresh tokens at rest
     gmail_daily_cap: int = 30
 
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    llm_timeout_s: float = 60.0
+    ai_per_minute: int = 12
+    ai_per_day: int = 300
+
     r2_account_id: str = ""
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""

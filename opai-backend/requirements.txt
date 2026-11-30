@@ -7,3 +7,4 @@ pyjwt[crypto]==2.10.1
 boto3==1.35.90
 requests==2.32.3
 cryptography==44.0.0
+httpx==0.28.1
