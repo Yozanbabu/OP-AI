@@ -50,12 +50,11 @@ src/
 ## Login page notes
 
 - Auth is Supabase (email + password with mandatory email verification, Google, password reset). Copy `.env.example` to `.env`.
-- `/signup` and `?mode=signup` open on the Sign up tab. In production **your backend must serve
-  `login.html` for both `/login` and `/signup`** (as it did for the old file). `npm run dev` and
-  `npm run preview` do this for you.
+- `/signup` and `?mode=signup` open on the Sign up tab. In production the host must serve `index.html` for
+  every URL (see HOSTING.md; already configured for Vercel, Netlify, Cloudflare Pages, Apache and GitHub Pages).
 - After sign-in it still goes to `today.html` (or `onboarding.html?next=...` for new Google users). Those
   stay plain links to your existing pages until they are converted.
-- The service worker (`/sw.js`) is registered only in production builds. Keep your `sw.js` in `public/`.
+- The service worker (`/sw.js`) is registered only in production builds. `public/sw.js` is included.
 
 ## Adding the next page
 

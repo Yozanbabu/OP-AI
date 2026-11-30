@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 
-export const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
+const RT = (typeof window !== 'undefined' && window.OPAI_CONFIG) || {};
+export const BASE = (RT.apiUrl || import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 /* Every call to the OPAI backend goes through here. It attaches the CURRENT user's access token
    (Supabase refreshes it automatically) and sends the user to /login if the session is gone. */
