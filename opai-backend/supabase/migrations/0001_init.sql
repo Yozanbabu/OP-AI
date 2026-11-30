@@ -1,5 +1,6 @@
 -- OPAI foundation. Run in Supabase SQL editor (or `supabase db push`).
 -- Rule: every private row has user_id = auth.uid(); RLS lets a user touch only their own rows.
+-- i had made the changes  
 
 create table public.profiles (
   user_id      uuid primary key references auth.users(id) on delete cascade,
