@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { signOut } from 'firebase/auth';
-import { auth } from '../lib/firebase.js';
+import { logout } from '../lib/session.js';
 import './menuNav.css';
 
 /* ---------- icons (inline SVG, no dependency). Classed parts get their own hover animation. ---------- */
@@ -107,20 +106,6 @@ const GROUPS = [
 let n = 0;
 const DATA = GROUPS.map((g, gi) => ({ ...g, gi, items: g.items.map((it) => ({ ...it, i: n++ })) }));
 const ALL = DATA.flatMap((g) => g.items);
-
-async function logout() {
-  try {
-    if (auth) await signOut(auth);
-  } catch (e) {
-    /* ignore: we still leave the app */
-  }
-  try {
-    ['opai_sc_email', 'opai_sc_photo', 'opa_session'].forEach((k) => localStorage.removeItem(k));
-  } catch (e) {
-    /* storage blocked */
-  }
-  window.location.replace('/login?out=1');
-}
 
 /**
  * Sidebar / mobile menu.

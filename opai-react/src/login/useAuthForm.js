@@ -1,216 +1,140 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  GoogleAuthProvider,
-  createUserWithEmailAndPassword,
-  getAdditionalUserInfo,
-  onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-} from 'firebase/auth';
-import { auth } from '../lib/firebase.js';
+import { supabase } from '../lib/supabase.js';
+import { adoptUser } from '../lib/session.js';
 import { authErrorText } from './authErrors.js';
 import { getInitialMode, getNext, isLogout } from './params.js';
 
 const NEXT = getNext();
-const LOADING = 'Sign-in service is still loading. Try again in a moment.';
-const INIT_FAILED = 'Could not load the sign-in service. Check your connection and reload.';
+const MIN_PW = 8;
+const INIT_FAILED = 'Sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then reload.';
+/* A password-recovery email opens this page with #...type=recovery: show the "new password" form, not the app. */
+const IS_RECOVERY = typeof window !== 'undefined' && /type=recovery/.test(window.location.hash);
 
-/* Remember who signed in so the rest of the app can show their avatar/email straight away. */
-function rememberUser(user) {
-  try {
-    localStorage.setItem('opai_sc_email', (user.email || '').toLowerCase());
-    localStorage.setItem('opai_sc_photo', user.photoURL || '');
-    localStorage.setItem('opa_session', 'google');
-  } catch (e) {
-    /* storage blocked: the app will just fetch the profile itself */
-  }
-}
-
-/* TODO: when an /onboarding page exists, send `fresh` accounts there first (?next=NEXT). */
 function goToApp() {
   window.location.replace(`/${NEXT}`);
 }
 
 /**
- * All state and behaviour for the login / sign-up card.
- * The component that renders it stays purely presentational.
+ * All state and behaviour for the login / sign-up / reset card. The component that renders it stays presentational.
+ * Modes: 'in' | 'up' | 'reset' (choose a new password after the emailed link).
  */
 export default function useAuthForm() {
-  const [mode, setMode] = useState(getInitialMode); // 'in' | 'up'
+  const [mode, setMode] = useState(() => (IS_RECOVERY ? 'reset' : getInitialMode()));
   const [fields, setFields] = useState({ name: '', email: '', pw: '', pw2: '' });
-  const [msg, setMsg] = useState(() => ({ text: auth ? '' : INIT_FAILED, ok: false }));
+  const [msg, setMsg] = useState(() => ({ text: supabase ? (IS_RECOVERY ? 'Choose a new password.' : '') : INIT_FAILED, ok: IS_RECOVERY }));
   const [busy, setBusy] = useState(false);
 
-  /* The auth-state listener below outlives any single render, so it reads `busy` through a ref. */
   const busyRef = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const lock = useCallback((on) => {
     busyRef.current = on;
     setBusy(on);
   }, []);
-
   const say = useCallback((text, ok = false) => setMsg({ text: text || '', ok }), []);
-
-  const changeMode = useCallback(
-    (m) => {
-      setMode(m);
-      say('');
-    },
-    [say]
-  );
-
+  const changeMode = useCallback((m) => { setMode(m); say(''); }, [say]);
   const setField = (name) => (e) => {
     const { value } = e.target;
     setFields((f) => ({ ...f, [name]: value }));
   };
 
-  const finish = useCallback(
-    (user, fresh) => {
-      rememberUser(user);
-      say('Signed in. Opening your workspace\u2026', true);
-      goToApp();
-    },
-    [say]
-  );
+  const finish = useCallback((user) => {
+    adoptUser(user);
+    say('Signed in. Opening your workspace\u2026', true);
+    goToApp();
+  }, [say]);
 
-  /* The API only accepts verified emails (Google sign-in always is). An unverified password account used to be
-     sent straight into the app, where every call answered 401 and the page bounced back here in a loop. */
-  const needVerify = useCallback(
-    async (user) => {
-      const to = user.email;
-      try {
-        await sendEmailVerification(user);
-      } catch (e) {
-        /* ignore: logging in again sends a fresh link */
-      }
-      await signOut(auth);
-      lock(false);
-      changeMode('in');
-      setFields((f) => ({ ...f, email: to || '' }));
-      say(`Almost there: we sent a verification link to ${to}. Open it, then log in here. (Check spam if you do not see it.)`, true);
-    },
-    [lock, changeMode, say]
-  );
-
-  /* Already signed in? Skip the form. (Not after an explicit logout: that clears the Firebase session first.) */
+  /* Already signed in (or just back from Google)? Skip the form. Not after an explicit logout, not while resetting. */
   useEffect(() => {
-    if (!auth) return undefined;
-    return onAuthStateChanged(auth, (user) => {
-      if (!user || busyRef.current || isLogout()) return;
-      if (!user.emailVerified) return; // password account not verified yet: stay on the form
-
-      const now = Date.now();
-      let recent = [];
-      try {
-        recent = JSON.parse(sessionStorage.getItem('opai_skip') || '[]').filter((t) => now - t < 30000);
-      } catch (e) {
-        recent = [];
-      }
-      if (recent.length >= 2) {
-        /* the app keeps sending us back: the session is not accepted, so stop looping */
-        try {
-          sessionStorage.removeItem('opai_skip');
-        } catch (e) {
-          /* ignore */
-        }
-        signOut(auth).then(() => say('Your session could not be confirmed. Please log in again.'));
+    if (!supabase) return undefined;
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        changeMode('reset');
+        say('Choose a new password.', true);
         return;
       }
-      recent.push(now);
-      try {
-        sessionStorage.setItem('opai_skip', JSON.stringify(recent));
-      } catch (e) {
-        /* ignore */
-      }
-      finish(user, false);
+      if (!session || busyRef.current || isLogout() || modeRef.current === 'reset') return;
+      if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN') finish(session.user);
     });
-  }, [finish, say]);
+    return () => data.subscription.unsubscribe();
+  }, [finish, say, changeMode]);
 
   const onGoogle = async () => {
-    if (busyRef.current || !auth) {
-      say(auth ? '' : LOADING);
-      return;
-    }
+    if (busyRef.current || !supabase) return say(supabase ? '' : INIT_FAILED);
     lock(true);
     say('');
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    try {
-      const result = await signInWithPopup(auth, provider);
-      finish(result.user, Boolean(getAdditionalUserInfo(result)?.isNewUser));
-    } catch (e) {
-      lock(false);
-      say(authErrorText(e));
-    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/login`, queryParams: { prompt: 'select_account' } },
+    });
+    if (error) { lock(false); say(authErrorText(error)); } // on success the browser leaves for Google
   };
 
   const onSubmit = async (ev) => {
     ev.preventDefault();
     if (busyRef.current) return;
-    if (!auth) {
-      say(LOADING);
-      return;
-    }
+    if (!supabase) return say(INIT_FAILED);
     const email = fields.email.trim();
     const pw = fields.pw;
-    if (!email || !pw) {
-      say('Enter your email and password.');
-      return;
+
+    if (mode === 'reset') {
+      if (pw.length < MIN_PW) return say(`Password must be at least ${MIN_PW} characters.`);
+      if (pw !== fields.pw2) return say('Passwords do not match.');
+      lock(true);
+      const { error } = await supabase.auth.updateUser({ password: pw });
+      lock(false);
+      if (error) return say(authErrorText(error));
+      await supabase.auth.signOut();
+      setFields((f) => ({ ...f, pw: '', pw2: '' }));
+      window.history.replaceState(null, '', '/login');
+      changeMode('in');
+      return say('Password updated. Log in with your new password.', true);
     }
 
+    if (!email || !pw) return say('Enter your email and password.');
+
     if (mode === 'up') {
-      if (pw.length < 6) {
-        say('Password must be at least 6 characters.');
-        return;
-      }
-      if (pw !== fields.pw2) {
-        say('Passwords do not match.');
-        return;
-      }
+      if (pw.length < MIN_PW) return say(`Password must be at least ${MIN_PW} characters.`);
+      if (pw !== fields.pw2) return say('Passwords do not match.');
       lock(true);
       say('');
-      try {
-        const { user } = await createUserWithEmailAndPassword(auth, email, pw);
-        const name = fields.name.trim();
-        if (name) await updateProfile(user, { displayName: name });
-        await needVerify(user);
-      } catch (e) {
-        lock(false);
-        say(authErrorText(e));
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: pw,
+        options: { data: { full_name: fields.name.trim() }, emailRedirectTo: `${window.location.origin}/login` },
+      });
+      lock(false);
+      if (error) return say(authErrorText(error));
+      if (data.session) {
+        /* Supabase "Confirm email" is OFF: refuse to run unverified accounts. Turn it ON in the dashboard. */
+        await supabase.auth.signOut();
+        return say('This project allows unverified sign-ups. Enable "Confirm email" in Supabase > Authentication.');
       }
-    } else {
-      lock(true);
-      say('');
-      try {
-        const { user } = await signInWithEmailAndPassword(auth, email, pw);
-        if (!user.emailVerified) await needVerify(user);
-        else finish(user, false);
-      } catch (e) {
-        lock(false);
-        say(authErrorText(e));
-      }
+      changeMode('in');
+      setFields((f) => ({ ...f, pw: '', pw2: '' }));
+      return say(`We sent a verification link to ${email}. Open it, then log in here. (Check spam.)`, true);
     }
+
+    lock(true);
+    say('');
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password: pw });
+    if (error) {
+      lock(false);
+      if (error.code === 'email_not_confirmed') {
+        await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: `${window.location.origin}/login` } });
+      }
+      return say(authErrorText(error));
+    }
+    finish(data.user);
   };
 
   const onForgot = async () => {
     const email = fields.email.trim();
-    if (!email) {
-      say('Type your email above first, then press "Forgot password?".');
-      return;
-    }
-    if (!auth) {
-      say('Sign-in service is still loading.');
-      return;
-    }
-    try {
-      await sendPasswordResetEmail(auth, email);
-      say('Password reset email sent. Check your inbox.', true);
-    } catch (e) {
-      say(authErrorText(e));
-    }
+    if (!email) return say('Type your email above first, then press "Forgot password?".');
+    if (!supabase) return say(INIT_FAILED);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` });
+    /* Same message whether or not the account exists, so nobody can probe which emails are registered. */
+    say(error && error.code === 'over_email_send_rate_limit' ? authErrorText(error) : 'If that account exists, a reset link is on its way.', !error);
   };
 
   return { mode, fields, msg, busy, changeMode, setField, onGoogle, onSubmit, onForgot };

@@ -14,14 +14,16 @@ function GoogleLogo() {
 export default function AuthCard() {
   const { mode, fields, msg, busy, changeMode, setField, onGoogle, onSubmit, onForgot } = useAuthForm();
   const up = mode === 'up';
+  const reset = mode === 'reset';
 
   return (
     <div className="card">
-      <h1 id="title">{up ? 'Create your account' : 'Welcome back'}</h1>
+      <h1 id="title">{reset ? 'Set a new password' : up ? 'Create your account' : 'Welcome back'}</h1>
       <p id="sub" className="sub">
-        {up ? 'Start planning exams, projects and applications in one place.' : 'Log in to open your workspace.'}
+        {reset ? 'Pick a new password for your OPAI account.' : up ? 'Start planning exams, projects and applications in one place.' : 'Log in to open your workspace.'}
       </p>
 
+      {!reset && (<>
       <div className="tabs" role="tablist">
         <button id="tab-in" role="tab" className={`tab${up ? '' : ' on'}`} aria-selected={!up} type="button" onClick={() => changeMode('in')}>
           Log in
@@ -35,9 +37,8 @@ export default function AuthCard() {
         <GoogleLogo /> Continue with Google
       </button>
 
-      <a id="demo" href="/menu" className="g demo">View demo</a>
-
       <div className="or"><span />or with email<span /></div>
+      </>)}
 
       <form id="form" noValidate onSubmit={onSubmit}>
         {up && (
@@ -47,40 +48,40 @@ export default function AuthCard() {
           </label>
         )}
 
-        <label>
+        {!reset && (<label>
           <span>Email</span>{' '}
           <input id="email" type="email" autoComplete="email" required placeholder="you@college.edu" value={fields.email} onChange={setField('email')} />
-        </label>
+        </label>)}
 
         <label>
-          <span>Password</span>{' '}
+          <span>{reset ? 'New password' : 'Password'}</span>{' '}
           <input
             id="pw"
             type="password"
-            autoComplete={up ? 'new-password' : 'current-password'}
+            autoComplete={up || reset ? 'new-password' : 'current-password'}
             required
-            minLength={6}
-            placeholder="At least 6 characters"
+            minLength={8}
+            placeholder="At least 8 characters"
             value={fields.pw}
             onChange={setField('pw')}
           />
         </label>
 
-        {up && (
+        {(up || reset) && (
           <label>
             <span>Confirm password</span>{' '}
             <input id="pw2" type="password" autoComplete="new-password" placeholder="Repeat your password" value={fields.pw2} onChange={setField('pw2')} />
           </label>
         )}
 
-        {!up && (
+        {!up && !reset && (
           <div className="frow">
             <button type="button" id="forgot" onClick={onForgot}>Forgot password?</button>
           </div>
         )}
 
         <p id="msg" role="alert" className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>
-        <button id="submit" type="submit" disabled={busy}>{up ? 'Create account' : 'Log in'}</button>
+        <button id="submit" type="submit" disabled={busy}>{reset ? 'Update password' : up ? 'Create account' : 'Log in'}</button>
       </form>
 
       <p className="legal">

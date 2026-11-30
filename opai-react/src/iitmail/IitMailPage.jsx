@@ -3,6 +3,7 @@ import './iitmail.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
 import { AREAS, PROFS } from './data.js';
+import { api } from '../lib/api.js';
 
 initTheme();
 
@@ -159,7 +160,53 @@ export default function IitMailPage() {
   };
   
 
-  const clearAll = () => { if (sel.length && window.confirm(`Remove all ${sel.length} professors from your list?`)) { setSel([]); setPi(0); } };
+  const hasWork = sel.length > 0 || done.size > 0 || Object.values(custom).some((v) => v && v.trim());
+  const clearAll = () => {
+    if (!hasWork) return;
+    if (!window.confirm(`Clear everything? This removes your ${sel.length} selected professors, the "sent" ticks and your personal lines. Your name, college and email template are kept.`)) return;
+    setSel([]); setDone(new Set()); setCustom({}); setPi(0); setTab('list');
+    setToast('Cleared');
+  };
+
+  /* ---------- Gmail (OAuth): send from the user's own account ---------- */
+  const [gm, setGm] = useState({ loading: true, connected: false, email: null, configured: true, remaining: null });
+  const [sending, setSending] = useState('');
+  useEffect(() => {
+    api('/gmail/status').then((s) => setGm({ loading: false, connected: s.connected, email: s.email, configured: s.configured, remaining: s.remaining_today }))
+      .catch(() => setGm((g) => ({ ...g, loading: false, configured: false })));
+    if (new URLSearchParams(window.location.search).get('gmail') === 'connected') { setTab('preview'); setToast('Gmail connected'); window.history.replaceState(null, '', '/iit-mail'); }
+  }, []);
+  const connectGmail = async () => {
+    try { window.location.href = (await api('/gmail/connect')).url; } catch (e) { setToast(e.message); }
+  };
+  const disconnectGmail = async () => {
+    if (!window.confirm('Disconnect Gmail? OPAI will lose permission to send for you.')) return;
+    try { await api('/gmail/disconnect', { method: 'DELETE' }); setGm((g) => ({ ...g, connected: false, email: null })); setToast('Gmail disconnected'); } catch (e) { setToast(e.message); }
+  };
+  const sendOne = async (p) => {
+    const m = build(p, sender, subject, body, custom);
+    const r = await api('/gmail/send', { method: 'POST', body: { to: m.to, subject: m.subject, body: m.body, from_name: sender.name.trim() || null } });
+    setDone((d) => new Set(d).add(p.id));
+    setGm((g) => ({ ...g, remaining: r.remaining_today }));
+  };
+  const sendCurrent = async () => {
+    if (!cur || sending || missing.length) return;
+    setSending('one');
+    try { await sendOne(cur); setToast(`Sent to ${cur.name}`); } catch (e) { setToast(e.message); }
+    setSending('');
+  };
+  const sendAll = async () => {
+    const todo = chosen.filter((p) => !done.has(p.id));
+    if (!todo.length || sending || missing.length) return;
+    if (!window.confirm(`Send ${todo.length} separate emails from ${gm.email}? You cannot undo this. (CV is not attached; mention a link, or reply with it.)`)) return;
+    setSending('all');
+    let n = 0;
+    for (const p of todo) {
+      try { await sendOne(p); n += 1; setToast(`Sent ${n} of ${todo.length}`); } catch (e) { setToast(`Stopped after ${n}: ${e.message}`); break; }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    setSending('');
+  };
 
   return (
     <div className="im-page">
@@ -291,7 +338,7 @@ export default function IitMailPage() {
                     </ul>
                     <div className="im-row-btns">
                       <button type="button" className="im-ghost" onClick={() => copy(chosen.map((p) => p.email).join(', '), `Copied ${chosen.length} emails`)}><I k="copy" />Copy emails</button>
-                      <button type="button" className="im-ghost" onClick={clearAll}>Clear list</button>
+                      <button type="button" className="im-ghost im-danger" onClick={clearAll}>Clear all</button>
                       <button type="button" className="im-solid" onClick={() => setTab('write')}>Next: write</button>
                     </div>
                   </>
@@ -328,7 +375,7 @@ export default function IitMailPage() {
                   <div className="im-prev">
                     <div className="im-pager">
                       <button type="button" onClick={() => setPi(ci - 1)} disabled={ci <= 0} aria-label="Previous"><I k="left" /></button>
-                      <span>{ci + 1} of {chosen.length}{done.has(cur.id) ? ' · opened' : ''}</span>
+                      <span>{ci + 1} of {chosen.length}{done.has(cur.id) ? ' · sent/opened' : ''}</span>
                       <button type="button" onClick={() => setPi(ci + 1)} disabled={ci >= chosen.length - 1} aria-label="Next"><I k="right" /></button>
                     </div>
                     {missing.length > 0 && (
@@ -342,10 +389,19 @@ export default function IitMailPage() {
                       <button type="button" className="im-ghost" onClick={() => copy(`To: ${mail.to}\nSubject: ${mail.subject}\n\n${mail.body}`, 'Email copied')}><I k="copy" />Copy</button>
                       <button type="button" className="im-solid" onClick={openMail}><I k="mail" />Open in mail app</button>
                     </div>
-                    <button type="button" className="im-gmail" disabled title="Gmail sign-in comes next">
-                      <I k="lock" /> Send all {chosen.length} from my Gmail <em>Soon</em>
-                    </button>
-                    <p className="im-hint">Attach your CV yourself before sending. Gmail sign-in will send these for you later.</p>
+                    {gm.configured && !gm.loading && !gm.connected && (
+                      <button type="button" className="im-gmail" onClick={connectGmail}><I k="mail" /> Connect Gmail to send from your account</button>
+                    )}
+                    {gm.connected && (
+                      <div className="im-gm">
+                        <p className="im-hint">Sending as <b>{gm.email}</b>{gm.remaining != null ? ` · ${gm.remaining} left today` : ''} · <button type="button" className="im-link" onClick={disconnectGmail}>Disconnect</button></p>
+                        <div className="im-row-btns">
+                          <button type="button" className="im-ghost" disabled={!!sending || missing.length > 0 || done.has(cur.id)} onClick={sendCurrent}>{sending === 'one' ? 'Sending\u2026' : done.has(cur.id) ? 'Already sent' : 'Send this one'}</button>
+                          <button type="button" className="im-solid" disabled={!!sending || missing.length > 0 || chosen.every((p) => done.has(p.id))} onClick={sendAll}>{sending === 'all' ? 'Sending\u2026' : `Send all ${chosen.filter((p) => !done.has(p.id)).length}`}</button>
+                        </div>
+                      </div>
+                    )}
+                    <p className="im-hint">Gmail sending only asks permission to send mail (it cannot read your inbox). CV is not attached automatically.</p>
                   </div>
                 )
               )}

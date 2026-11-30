@@ -35,21 +35,21 @@ src/
     main.jsx               Mounts <LoginPage/>
     LoginPage.jsx          Layout: header + Showcase + AuthCard
     AuthCard.jsx           The form (presentational)
-    useAuthForm.js         ALL auth state + behaviour (Firebase calls, redirects, loop guard)
-    authErrors.js          Firebase error code -> friendly message
+    useAuthForm.js         ALL auth state + behaviour (Supabase calls, verify-email, reset password)
+    authErrors.js          Supabase error code -> friendly message
     params.js              ?mode / ?next / ?out + /signup handling
     login.css              Login stylesheet (unchanged from the original)
   lib/
-    firebase.js            Firebase init (config lives here)
+    supabase.js            Supabase client (reads VITE_SUPABASE_* from .env)
+    api.js                 fetch() to the OPAI backend with the user's token + R2 upload helpers
+    session.js             logout + clearing cached user data on logout / account switch
     serviceWorker.js       Registers /sw.js (production builds only)
     motion.js              prefers-reduced-motion helper
 ```
 
 ## Login page notes
 
-- Firebase now comes from the `firebase` npm package (modular SDK) instead of CDN `<script>` tags. Same
-  project, same flows: Google popup, email + password, verification email, password reset,
-  skip-the-form when already signed in, and the redirect-loop guard.
+- Auth is Supabase (email + password with mandatory email verification, Google, password reset). Copy `.env.example` to `.env`.
 - `/signup` and `?mode=signup` open on the Sign up tab. In production **your backend must serve
   `login.html` for both `/login` and `/signup`** (as it did for the old file). `npm run dev` and
   `npm run preview` do this for you.

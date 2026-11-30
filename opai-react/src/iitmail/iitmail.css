@@ -202,3 +202,12 @@ html[data-theme=light] .im-add[aria-pressed=true]{color:#fff}
   .im-title span{display:none}
 }
 @media (prefers-reduced-motion:reduce){.im-bg i,.im-art img,.im-hero-l,.im-art{animation:none}.im-row,.im-panel,.im-toast{transition:none}}
+
+.im-danger{color:#c0392b;border-color:rgba(192,57,43,.35)}
+.im-danger:hover{background:rgba(192,57,43,.08);border-color:rgba(192,57,43,.6)}
+.im-link{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+.im-gm{margin-top:12px}
+.im-gmail{width:100%;margin-top:12px;border:1px solid var(--line2);background:transparent;cursor:pointer}
+.im-gmail:hover:not(:disabled){background:var(--chip)}
+.im-row-btns button:disabled,.im-gmail:disabled{opacity:.5;cursor:not-allowed}
+.im-gmail{color:inherit}

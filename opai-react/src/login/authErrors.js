@@ -1,21 +1,21 @@
+/* Supabase auth error `code` -> friendly text. Unknown codes fall back to Supabase's own message. */
 const MESSAGES = {
-  'auth/popup-closed-by-user': 'Sign-in was cancelled.',
-  'auth/cancelled-popup-request': 'Sign-in was cancelled.',
-  'auth/popup-blocked': 'The popup was blocked. Allow popups and try again.',
-  'auth/unauthorized-domain': 'This domain is not authorized in Firebase (Authentication \u2192 Settings \u2192 Authorized domains).',
-  'auth/operation-not-allowed': 'This sign-in method is not enabled in Firebase yet (Authentication \u2192 Sign-in method).',
-  'auth/email-already-in-use': 'An account with that email already exists. Log in instead.',
-  'auth/invalid-email': 'That email address looks invalid.',
-  'auth/weak-password': 'Password must be at least 6 characters.',
-  'auth/wrong-password': 'Wrong email or password.',
-  'auth/invalid-credential': 'Wrong email or password.',
-  'auth/user-not-found': 'No account with that email. Sign up instead.',
-  'auth/too-many-requests': 'Too many attempts. Wait a minute and try again.',
-  'auth/network-request-failed': 'Network problem. Check your connection.',
+  invalid_credentials: 'Wrong email or password.',
+  email_not_confirmed: 'Please verify your email first. We just sent you a new link.',
+  user_already_exists: 'An account with that email already exists. Log in instead.',
+  email_exists: 'An account with that email already exists. Log in instead.',
+  weak_password: 'Choose a stronger password (at least 8 characters).',
+  validation_failed: 'That email address looks invalid.',
+  over_request_rate_limit: 'Too many attempts. Wait a minute and try again.',
+  over_email_send_rate_limit: 'Too many emails sent. Wait a few minutes and try again.',
+  provider_disabled: 'That sign-in method is not enabled yet (Supabase > Authentication > Providers).',
+  signup_disabled: 'Sign-ups are turned off.',
+  same_password: 'Choose a password different from your old one.',
 };
 
-/** Turns a Firebase error into text a person can act on. */
 export function authErrorText(e) {
   const code = (e && e.code) || '';
-  return MESSAGES[code] || (e && e.message) || 'Something went wrong.';
+  if (MESSAGES[code]) return MESSAGES[code];
+  if (e && /fetch|network/i.test(e.message || '')) return 'Network problem. Check your connection.';
+  return (e && e.message) || 'Something went wrong.';
 }
