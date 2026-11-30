@@ -8,6 +8,17 @@ const NEXT = getNext();
 const MIN_PW = 8;
 const INIT_FAILED = 'Sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY, then reload.';
 /* A password-recovery email opens this page with #...type=recovery: show the "new password" form, not the app. */
+/* If Google/Supabase sent us back with an error (?error_description=... or #error_description=...), show it
+   instead of silently drawing the empty form again. Read once, at load, before supabase-js cleans the URL. */
+const URL_ERROR = (() => {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    return (q.get('error_description') || h.get('error_description') || '').replace(/\+/g, ' ');
+  } catch (e) {
+    return '';
+  }
+})();
 const IS_RECOVERY = typeof window !== 'undefined' && /type=recovery/.test(window.location.hash);
 
 function goToApp() {
@@ -21,7 +32,7 @@ function goToApp() {
 export default function useAuthForm() {
   const [mode, setMode] = useState(() => (IS_RECOVERY ? 'reset' : getInitialMode()));
   const [fields, setFields] = useState({ name: '', email: '', pw: '', pw2: '' });
-  const [msg, setMsg] = useState(() => ({ text: supabase ? (IS_RECOVERY ? 'Choose a new password.' : '') : INIT_FAILED, ok: IS_RECOVERY }));
+  const [msg, setMsg] = useState(() => ({ text: supabase ? (IS_RECOVERY ? 'Choose a new password.' : URL_ERROR) : INIT_FAILED, ok: IS_RECOVERY }));
   const [busy, setBusy] = useState(false);
 
   const busyRef = useRef(false);
