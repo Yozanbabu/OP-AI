@@ -1,1 +1,0 @@
-import{j as a}from"./index-C2CEoKlT.js";function t({ariaLabel:s}){return a.jsxs("a",{className:"brand",href:"/","aria-label":s,children:[a.jsx("img",{src:"/assets/opai-logo-96.png",alt:"",width:30,height:30}),"OPAI"]})}export{t as B};
