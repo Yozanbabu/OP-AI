@@ -9,7 +9,7 @@ from ...core.config import get_settings
 from ...db import get_db, get_db_server
 from ..gmail.router import revoke_and_forget
 from ...integrations.r2 import get_r2
-from ...models import Conversation, Document, Message, Profile, Subject, UserData
+from ...models import Conversation, Document, Message, Profile, Subject, UserData, KnowledgeSource
 
 router = APIRouter(prefix="/me", tags=["account"])
 
@@ -53,7 +53,7 @@ def delete_account(uid: str = Depends(current_uid), db: Session = Depends(get_db
             r2.delete_object(Bucket=s.r2_bucket, Key=key)
         except Exception:
             pass  # best effort; orphaned objects live under users/<uid>/ and can be purged by prefix
-    for model in (Message, Conversation, Subject, Document, UserData, Profile):
+    for model in (Message, Conversation, Subject, Document, UserData, Profile, KnowledgeSource):
         db.execute(delete(model).where(model.user_id == uid))
     db.commit()
     revoke_and_forget(dbs, uid)  # Gmail token + send log

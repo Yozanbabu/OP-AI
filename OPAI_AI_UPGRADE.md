@@ -1,3 +1,5 @@
+> Superseded for AI provider configuration by KARNA_RAG_DEPLOYMENT.md.
+
 # OPAI — KARNA + Academics AI upgrade
 
 ## What changed

@@ -49,7 +49,7 @@ def c():
 def _client():
     if engine.dialect.name == "postgresql":  # schema comes from supabase/migrations; just reset rows + seed auth.users
         with engine.begin() as conn:
-            conn.exec_driver_sql("truncate public.messages, public.conversations, public.subjects, public.documents, public.profiles, public.user_data, public.gmail_connections, public.sent_mail")
+            conn.exec_driver_sql("truncate public.karna_knowledge, public.messages, public.conversations, public.subjects, public.documents, public.profiles, public.user_data, public.gmail_connections, public.sent_mail")
             conn.exec_driver_sql("delete from auth.users")
             for u in (UA, UB):
                 conn.exec_driver_sql("insert into auth.users(id) values (%s::uuid)", (u,))

@@ -44,6 +44,7 @@ class Message(Base):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[str] = mapped_column(UUID, index=True)  # duplicated on purpose: defense in depth
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    sources: Mapped[Any] = mapped_column(JSONType, default=list)
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
@@ -100,3 +101,14 @@ class SentMail(Base):
     subject: Mapped[str] = mapped_column(String(300))
     gmail_message_id: Mapped[str | None] = mapped_column(String(64))
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+
+
+class KnowledgeSource(Base):
+    """Private extracted knowledge; no original binary is retained."""
+    __tablename__ = 'karna_knowledge'
+    id: Mapped[str] = mapped_column(UUID, primary_key=True, default=_id)
+    user_id: Mapped[str] = mapped_column(UUID, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    digest: Mapped[str] = mapped_column(String(64))
+    chunks: Mapped[Any] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

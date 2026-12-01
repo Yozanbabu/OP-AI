@@ -22,8 +22,7 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    karna_semantic: bool = False
     llm_timeout_s: float = 60.0
     ai_per_minute: int = 12
     ai_per_day: int = 300

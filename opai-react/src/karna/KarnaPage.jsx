@@ -8,7 +8,7 @@ import { initTheme } from '../lib/theme.js';
 
 initTheme();
 
-const normalize = (m) => ({ id: m.id, r: m.role === 'assistant' ? 'ai' : 'me', t: m.content });
+const normalize = (m) => ({ id: m.id, r: m.role === 'assistant' ? 'ai' : 'me', t: m.content, sources: m.sources || [] });
 
 const Ic = ({ d, children }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d ? <path d={d} /> : children}</svg>
@@ -41,6 +41,28 @@ export default function KarnaPage() {
   const scroller = useRef(null);
   const ta = useRef(null);
 
+  const [library, setLibrary] = useState([]);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [knowledge, setKnowledge] = useState(true);
+  const [memory, setMemory] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [title, setTitle] = useState('');
+  const [query, setQuery] = useState('');
+  const [libraryError, setLibraryError] = useState('');
+  const fileRef = useRef(null);
+  const loadLibrary = async () => { try { setLibrary(await api('/karna/knowledge')); } catch(e) { setLibraryError(e.message); } };
+  const addSource = async (body) => {
+    setBusy(true); setLibraryError('');
+    try { await api('/karna/knowledge', {method:'POST',body,timeout:120000}); await loadLibrary(); setNote(''); setTitle(''); }
+    catch(e) { setLibraryError(e.message); } finally { setBusy(false); }
+  };
+  const upload = async (file) => {
+    if (!file || busy) return;
+    if (file.size > 5*1024*1024) { setLibraryError('Maximum file size is 5 MB.'); return; }
+    try { const raw = await new Promise((resolve,reject)=>{const r=new FileReader(); r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file);}); await addSource({title:file.name,file_base64:raw}); } catch(e) { setLibraryError('Could not read file.'); }
+  };
+  const deleteSource = async (id) => { setBusy(true); setLibraryError(''); try { await api('/karna/knowledge/'+id,{method:'DELETE'}); await loadLibrary(); } catch(e) { setLibraryError(e.message); } finally { setBusy(false); } };
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const active = useRef(null);
@@ -50,7 +72,7 @@ export default function KarnaPage() {
     catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
-  useEffect(() => { refresh(); return () => active.current?.abort(); }, []);
+  useEffect(() => { refresh(); loadLibrary(); return () => active.current?.abort(); }, []);
 
   const chat = chats.find((c) => c.id === cur);
   const msgs = chat ? chat.msgs : [];
@@ -78,7 +100,7 @@ export default function KarnaPage() {
         id = c.id; setCur(id); setChats(p => [{ ...c, msgs: [] }, ...p]);
         setTyping(p => ({ ...p, id }));
       }
-      const result = await stream(`/karna/conversations/${id}/stream`, { content: v }, chunk => {
+      const result = await stream(`/karna/conversations/${id}/stream`, { content: v, knowledge, memory }, chunk => {
         setTyping(p => p ? { ...p, full: p.full + chunk, shown: p.shown + chunk.length } : p);
       }, controller.signal);
       const pair = result.messages.map(normalize);
@@ -116,9 +138,11 @@ export default function KarnaPage() {
         <aside className={`kr-side${open ? ' open' : ''}`} aria-label="Chats">
           <div className="kr-brand"><span>KARNA</span><ThemeToggle /></div>
           <button type="button" className="kr-new" onClick={newChat}><Ic d="M12 5v14M5 12h14" />New chat</button>
+          <button className="kr-new kr-library-btn" type="button" onClick={()=>{setLibraryOpen(true);setOpen(false);loadLibrary();}}>Knowledge library <span>{library.length}</span></button>
+          <input className="kr-search" placeholder="Search chats" aria-label="Search chats" value={query} onChange={e=>setQuery(e.target.value)}/>
           <div className="kr-hist">
             {chats.length > 0 && <h3>Recent</h3>}
-            {chats.map((c) => (
+            {chats.filter(c=>c.title.toLowerCase().includes(query.toLowerCase())).map((c) => (
               <div key={c.id} className={`kr-chat${c.id === cur ? ' on' : ''}`}>
                 <button type="button" className="t" onClick={() => pick(c.id)}>{c.title}</button>
                 <button type="button" className="pg-x" aria-label={`Delete chat ${c.title}`} onClick={() => del(c.id)}>&times;</button>
@@ -131,7 +155,7 @@ export default function KarnaPage() {
         <section className="kr-main">
           <div className="kr-bar">
             <button type="button" className="kr-menu" aria-label="Open chats" onClick={() => setOpen(true)}><Ic d="M4 7h16M4 12h16M4 17h16" /></button>
-            <h1>{chat ? chat.title : 'New chat'}</h1><span className="kr-status"><i />{loading ? 'Loading' : typing ? 'Generating' : 'AI workspace'}</span>
+            <h1>{chat ? chat.title : 'New chat'}</h1><span className="kr-status"><i />{loading ? 'Loading' : typing ? 'Generating' : 'Groq · KARNA'}</span>
           </div>
 
           <div className="kr-scroll" ref={scroller}>
@@ -149,6 +173,7 @@ export default function KarnaPage() {
                       {m.r === 'ai' && <span className="kr-av"><Ic>{SPARK}</Ic></span>}
                       <div className="b-wrap" style={{ flex: m.r === 'ai' ? 1 : undefined, minWidth: 0 }}>
                         <div className="b">{m.r === 'ai' ? <Rich t={m.t} /> : m.t}</div>
+                        {m.r === 'ai' && m.sources?.length > 0 && <div className="kr-sources"><span>Retrieved sources</span>{m.sources.map(s=><details key={s.label}><summary>[{s.label}] {s.title}{s.page ? ` · p. ${s.page}` : s.kind === 'memory' ? ' · past chat' : ''}</summary><p>{s.excerpt}</p></details>)}</div>}
                         {m.r === 'ai' && (
                           <div className="kr-acts">
                             <button type="button" onClick={() => copy(m)}>{copied === m.id ? 'Copied' : 'Copy'}</button>
@@ -172,15 +197,17 @@ export default function KarnaPage() {
 
           <div className="kr-comp">
             {error && <div className="kr-error" role="alert">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></div>}
+            <div className="kr-tools"><button type="button" onClick={()=>{setLibraryOpen(true);loadLibrary();}}>＋ Add knowledge</button><label><input type="checkbox" checked={knowledge} onChange={e=>setKnowledge(e.target.checked)}/> Documents</label><label><input type="checkbox" checked={memory} onChange={e=>setMemory(e.target.checked)}/> Past chats</label></div>
             <div className="kr-box">
               <textarea ref={ta} rows={1} value={text} placeholder="Message KARNA" aria-label="Message KARNA"
                 onChange={(e) => setText(e.target.value)} onKeyDown={onKey} />
               {typing ? <button type="button" className="kr-send" aria-label="Stop reply" onClick={() => active.current?.abort()}><Ic d="M7 7h10v10H7z" /></button> : <button type="button" className="kr-send" aria-label="Send" onClick={() => send()} disabled={!text.trim() || loading}><Ic d="M12 19V5M5 12l7-7 7 7" /></button>}
             </div>
-            <p className="kr-fine">Private account history · AI may make mistakes. Verify important information.</p>
+            <p className="kr-fine">Private account history · Relevant excerpts are sent to Groq. Verify important information.</p>
           </div>
         </section>
       </div>
+      {libraryOpen && <div className="kr-modal-bg" onClick={()=>setLibraryOpen(false)}><section className="kr-library" role="dialog" aria-modal="true" aria-label="Knowledge library" onClick={e=>e.stopPropagation()}><header><div><small>YOUR PRIVATE WORKSPACE</small><h2>Knowledge library</h2></div><button type="button" onClick={()=>setLibraryOpen(false)} aria-label="Close knowledge library">×</button></header><p>Upload notes, syllabi, or documents. KARNA retrieves relevant passages when you ask a question.</p><input ref={fileRef} type="file" hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.py,.java,.js,.ts,.html,.css,.sql" onChange={e=>{upload(e.target.files?.[0]);e.target.value='';}}/><button type="button" className="kr-upload" disabled={busy} onClick={()=>fileRef.current?.click()}>{busy?'Indexing…':'＋ Upload a file'}<small>PDF, DOCX, text, code · up to 5 MB</small></button><input className="kr-search" value={title} placeholder="Note title" onChange={e=>setTitle(e.target.value)}/><textarea value={note} placeholder="Or paste a note here…" onChange={e=>setNote(e.target.value)} maxLength={150000}/><button className="kr-upload" disabled={busy||!note.trim()||!title.trim()} onClick={()=>addSource({title,text:note})}>Index note</button>{libraryError&&<p role="alert" className="kr-error">{libraryError}</p>}<h3>Indexed sources · {library.length}/30</h3>{library.length===0&&<p>No sources yet.</p>}{library.map(s=><div className="kr-source-row" key={s.id}><div><strong>{s.title}</strong><small>{s.chunks} passages · {s.semantic?'Hybrid':'Keyword'}</small></div><button disabled={busy} onClick={()=>deleteSource(s.id)}>Remove</button></div>)}<p className="kr-fine">Removing a source stops future retrieval. Previously saved answers and excerpts remain in chat history until those chats are deleted.</p></section></div>}
     </div>
   );
 }

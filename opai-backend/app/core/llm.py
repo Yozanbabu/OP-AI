@@ -1,4 +1,4 @@
-"""Server-only LLM adapter. Fail over only before any visible text has been emitted."""
+"""Server-only Groq adapter. Never commit incomplete output."""
 import httpx
 import json
 from .config import get_settings
@@ -9,8 +9,7 @@ class AIUnavailable(Exception):
 
 def stream(messages, *, json_mode=False):
     s = get_settings()
-    providers = [(s.groq_api_key, s.groq_model, 'https://api.groq.com/openai/v1'),
-                 (s.gemini_api_key, s.gemini_model, 'https://generativelanguage.googleapis.com/v1beta/openai')]
+    providers = [(s.groq_api_key, s.groq_model, 'https://api.groq.com/openai/v1')]
     for key, model, base in providers:
         if not key:
             continue

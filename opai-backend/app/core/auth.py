@@ -2,6 +2,7 @@
 Checks signature, expiry, issuer (your project), audience ("authenticated") and role.
 The user id comes only from the verified token's `sub`; never from a body, query string or header."""
 import uuid
+import logging
 from functools import lru_cache
 
 import jwt
@@ -45,8 +46,10 @@ def get_current_user(cred: HTTPAuthorizationCredentials | None = Depends(_bearer
         uid = str(uuid.UUID(claims["sub"]))
         if claims.get("role") != "authenticated" or claims.get("is_anonymous"):
             raise ValueError("not a signed-in user")
-    except Exception:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
+    except Exception as exc:
+        # Never log tokens, secrets, claims or raw exception text.
+        logging.getLogger(__name__).warning("Supabase JWT rejected: %s", type(exc).__name__)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token") from None
     meta = claims.get("user_metadata") or {}
     return {"uid": uid, "email": claims.get("email"), "name": meta.get("full_name") or meta.get("name")}
 
