@@ -3,7 +3,7 @@ import './iitmail.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
 import { AREAS, PROFS } from './data.js';
-import { api } from '../lib/api.js';
+import { api, uploadFile } from '../lib/api.js';
 
 initTheme();
 
@@ -28,7 +28,8 @@ const DEFAULT_LINE = {
   other: "I came across your research and would love to learn from the work your group is doing.",
 };
 
-const DEF_SENDER = { name: '', college: '', year: '', links: '' };
+const DEF_SENDER = { name: '', college: '', year: '', links: '', about: '' };
+const MAX_CV = 10 * 1024 * 1024; // the server refuses bigger attachments
 const DEF_SUBJECT = 'Research internship enquiry — {{sender}}';
 const DEF_BODY = `Dear {{name}},
 
@@ -61,6 +62,8 @@ const P = {
   right: <path d="m9 6 6 6-6 6" />,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
+  spark: <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" />,
+  clip: <path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3L14.5 7" />,
 };
 const I = ({ k, fill }) => (
   <svg viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{P[k]}</svg>
@@ -101,6 +104,7 @@ export default function IitMailPage() {
   const [sender, setSender] = useState({ ...DEF_SENDER, ...(saved.sender || {}) });
   const [subject, setSubject] = useState(saved.subject || DEF_SUBJECT);
   const [body, setBody] = useState(saved.body || DEF_BODY);
+  const [cvId, setCvId] = useState(saved.cvId || '');
   const [tab, setTab] = useState('list');
   const [pi, setPi] = useState(0);
   const [open, setOpen] = useState(false); // mobile drawer
@@ -109,8 +113,8 @@ export default function IitMailPage() {
   const searchRef = useRef(null);
 
   useEffect(() => {
-    try { localStorage.setItem(KEY, JSON.stringify({ sel, done: [...done], custom, sender, subject, body })); } catch { /* private mode */ }
-  }, [sel, done, custom, sender, subject, body]);
+    try { localStorage.setItem(KEY, JSON.stringify({ sel, done: [...done], custom, sender, subject, body, cvId })); } catch { /* private mode */ }
+  }, [sel, done, custom, sender, subject, body, cvId]);
 
   useEffect(() => {
     const k = (e) => {
@@ -169,11 +173,16 @@ export default function IitMailPage() {
   };
 
   /* ---------- Gmail (OAuth): send from the user's own account ---------- */
-  const [gm, setGm] = useState({ loading: true, connected: false, email: null, configured: true, remaining: null });
+  const [gm, setGm] = useState({ loading: true, connected: false, email: null, configured: true, remaining: null, unreachable: false, verified: '' });
   const [sending, setSending] = useState('');
+  const loadStatus = () => {
+    setGm((g) => ({ ...g, loading: true, unreachable: false }));
+    api('/gmail/status', { timeout: 60000 }) // a sleeping free server can take ~50 s to wake up
+      .then((st) => setGm((g) => ({ ...g, loading: false, connected: st.connected, email: st.email, configured: st.configured, remaining: st.remaining_today })))
+      .catch(() => setGm((g) => ({ ...g, loading: false, unreachable: true })));
+  };
   useEffect(() => {
-    api('/gmail/status').then((s) => setGm({ loading: false, connected: s.connected, email: s.email, configured: s.configured, remaining: s.remaining_today }))
-      .catch(() => setGm((g) => ({ ...g, loading: false, configured: false })));
+    loadStatus();
     if (new URLSearchParams(window.location.search).get('gmail') === 'connected') { setTab('preview'); setToast('Gmail connected'); window.history.replaceState(null, '', '/iit-mail'); }
   }, []);
   const connectGmail = async () => {
@@ -181,12 +190,92 @@ export default function IitMailPage() {
   };
   const disconnectGmail = async () => {
     if (!window.confirm('Disconnect Gmail? OPAI will lose permission to send for you.')) return;
-    try { await api('/gmail/disconnect', { method: 'DELETE' }); setGm((g) => ({ ...g, connected: false, email: null })); setToast('Gmail disconnected'); } catch (e) { setToast(e.message); }
+    try { await api('/gmail/disconnect', { method: 'DELETE' }); setGm((g) => ({ ...g, connected: false, email: null, verified: '' })); setToast('Gmail disconnected'); } catch (e) { setToast(e.message); }
   };
-  const sendOne = async (p) => {
+  /* Proves the saved permission still works, without sending anything. */
+  const checkGmail = async (quiet) => {
+    setGm((g) => ({ ...g, verified: 'checking' }));
+    try {
+      await api('/gmail/check', { timeout: 60000 });
+      setGm((g) => ({ ...g, verified: 'ok' }));
+      if (!quiet) setToast('Gmail connection works');
+    } catch (e) {
+      const gone = /connect again|connect your gmail/i.test(e.message);
+      setGm((g) => ({ ...g, verified: 'bad', connected: gone ? false : g.connected }));
+      setToast(e.message);
+    }
+  };
+  useEffect(() => { if (tab === 'preview' && gm.connected && !gm.verified) checkGmail(true); }, [tab, gm.connected]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- CV attachment (a PDF/Word file from the user's private storage) ---------- */
+  const [files, setFiles] = useState({ loading: true, list: [], error: '' });
+  const [uploading, setUploading] = useState(false);
+  const cvInput = useRef(null);
+  useEffect(() => {
+    api('/storage', { timeout: 60000 })
+      .then((l) => setFiles({ loading: false, error: '', list: l.filter((f) => /pdf|wordprocessingml/.test(f.content_type) && f.size_bytes <= MAX_CV) }))
+      .catch((e) => setFiles({ loading: false, list: [], error: e.message }));
+  }, []);
+  const cv = files.list.find((f) => f.id === cvId) || null;
+  useEffect(() => { if (!files.loading && !files.error && cvId && !cv) setCvId(''); }, [files, cvId, cv]);
+  const onCvFile = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (!/\.(pdf|docx)$/i.test(f.name)) { setToast('Choose a PDF or Word (.docx) file'); return; }
+    if (f.size > MAX_CV) { setToast('CV must be 10 MB or smaller'); return; }
+    setUploading(true);
+    try {
+      const d = await uploadFile(f, 'resumes');
+      setFiles((x) => ({ ...x, error: '', list: [d, ...x.list] }));
+      setCvId(d.id);
+      setToast('CV added and selected');
+    } catch (err) { setToast(err.message); }
+    setUploading(false);
+  };
+  const promisesCv = /attach\w*[^.]{0,30}\b(cv|resume)\b/i.test(body);
+
+  /* ---------- KARNA writes the personal line ---------- */
+  const [writing, setWriting] = useState(''); // '' | professor id | 'all'
+  const writeLines = async (profs) => {
+    const r = await api('/iitmail/ai/lines', {
+      method: 'POST', timeout: 90000,
+      body: {
+        sender: { name: sender.name.trim(), year: sender.year.trim(), college: sender.college.trim(), about: (sender.about || '').trim() },
+        professors: profs.map((p) => ({ id: p.id, name: p.name, inst: p.inst, area: AREAS[p.area] || '', hint: (p.line || '').slice(0, 300) })),
+      },
+    });
+    setCustom((c) => ({ ...c, ...r.lines }));
+    return Object.keys(r.lines).length;
+  };
+  const writeOne = async (p) => {
+    if (writing) return;
+    setWriting(p.id);
+    try { await writeLines([p]); setToast(`KARNA wrote a line for ${p.name}`); } catch (e) { setToast(e.message); }
+    setWriting('');
+  };
+  const writeAll = async () => {
+    const todo = chosen.filter((p) => !(custom[p.id] ?? '').trim()); // never overwrite a line you wrote yourself
+    if (!todo.length || writing) return;
+    setWriting('all');
+    let n = 0;
+    try {
+      for (let i = 0; i < todo.length; i += 8) {
+        n += await writeLines(todo.slice(i, i + 8));
+        setToast(`KARNA wrote ${n} of ${todo.length}`);
+      }
+    } catch (e) { setToast(n ? `Wrote ${n}, then stopped: ${e.message}` : e.message); }
+    setWriting('');
+  };
+
+  /* ---------- sending ---------- */
+  const sendOne = async (p, test) => {
     const m = build(p, sender, subject, body, custom);
-    const r = await api('/gmail/send', { method: 'POST', body: { to: m.to, subject: m.subject, body: m.body, from_name: sender.name.trim() || null } });
-    setDone((d) => new Set(d).add(p.id));
+    const r = await api('/gmail/send', {
+      method: 'POST', timeout: 60000,
+      body: { to: test ? gm.email : m.to, subject: test ? `[TEST] ${m.subject}` : m.subject, body: m.body, from_name: sender.name.trim() || null, attachment_id: cv ? cv.id : null },
+    });
+    if (!test) setDone((d) => new Set(d).add(p.id));
     setGm((g) => ({ ...g, remaining: r.remaining_today }));
   };
   const sendCurrent = async () => {
@@ -195,10 +284,16 @@ export default function IitMailPage() {
     try { await sendOne(cur); setToast(`Sent to ${cur.name}`); } catch (e) { setToast(e.message); }
     setSending('');
   };
+  const sendTest = async () => {
+    if (!cur || sending || missing.length) return;
+    setSending('test');
+    try { await sendOne(cur, true); setToast(`Test sent to ${gm.email}. Check your inbox.`); } catch (e) { setToast(e.message); }
+    setSending('');
+  };
   const sendAll = async () => {
     const todo = chosen.filter((p) => !done.has(p.id));
     if (!todo.length || sending || missing.length) return;
-    if (!window.confirm(`Send ${todo.length} separate emails from ${gm.email}? You cannot undo this. (CV is not attached; mention a link, or reply with it.)`)) return;
+    if (!window.confirm(`Send ${todo.length} separate emails from ${gm.email}${cv ? ` with ${cv.filename} attached` : ' with NO attachment'}? You cannot undo this.`)) return;
     setSending('all');
     let n = 0;
     for (const p of todo) {
@@ -320,6 +415,10 @@ export default function IitMailPage() {
                   <div className="im-empty small"><b>Your list is empty.</b><span>Press Add on a professor to put them here.</span></div>
                 ) : (
                   <>
+                    <div className="im-karna">
+                      <p className="im-hint">KARNA can write one personal line per professor from your name, college and the &ldquo;About you&rdquo; note.{!(sender.about || '').trim() && <> <button type="button" className="im-link" onClick={() => setTab('write')}>Add your note</button> for better lines.</>} Lines you wrote yourself are never overwritten.</p>
+                      <button type="button" className="im-ghost" onClick={writeAll} disabled={!!writing || chosen.every((p) => (custom[p.id] ?? '').trim())}><I k="spark" />{writing === 'all' ? 'Writing\u2026' : 'Write lines for all'}</button>
+                    </div>
                     <ul className="im-sel">
                       {chosen.map((p) => (
                         <li key={p.id} className={done.has(p.id) ? 'done' : ''}>
@@ -328,11 +427,16 @@ export default function IitMailPage() {
                             <div><h4>{p.name}</h4><p>{p.inst}</p></div>
                             <button type="button" className="im-x" onClick={() => toggle(p.id)} aria-label={`Remove ${p.name}`}><I k="x" /></button>
                           </div>
-                          <label className="im-line">
-                            <span>Personal line</span>
-                            <textarea rows={2} value={custom[p.id] ?? ''} placeholder={p.line || DEFAULT_LINE[p.area] || DEFAULT_LINE.other}
+                          <div className="im-line">
+                            <div className="im-line-h">
+                              <span>Personal line</span>
+                              <button type="button" className={`im-kbtn${writing === p.id ? ' busy' : ''}`} onClick={() => writeOne(p)} disabled={!!writing}>
+                                <I k="spark" />{writing === p.id ? 'Writing\u2026' : (custom[p.id] ?? '').trim() ? 'Rewrite' : 'Write with KARNA'}
+                              </button>
+                            </div>
+                            <textarea rows={2} aria-label={`Personal line for ${p.name}`} value={custom[p.id] ?? ''} placeholder={p.line || DEFAULT_LINE[p.area] || DEFAULT_LINE.other}
                               onChange={(e) => setCustom((c) => ({ ...c, [p.id]: e.target.value }))} />
-                          </label>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -354,6 +458,26 @@ export default function IitMailPage() {
                   </div>
                   <label>College<input value={sender.college} onChange={(e) => setSender({ ...sender, college: e.target.value })} placeholder="College, branch" /></label>
                   <label>Links <small>(optional)</small><input value={sender.links} onChange={(e) => setSender({ ...sender, links: e.target.value })} placeholder="GitHub / LinkedIn / portfolio" /></label>
+                  <label>About you <small>(KARNA uses this to write personal lines)</small>
+                    <textarea rows={3} maxLength={400} value={sender.about || ''} onChange={(e) => setSender({ ...sender, about: e.target.value })} placeholder="e.g. I built a CNN for plant disease images and enjoy math-heavy machine learning." />
+                  </label>
+                  <div className="im-cv">
+                    <span className="im-cv-t">CV attachment <small>(PDF or Word, up to 10 MB)</small></span>
+                    {files.loading ? <p className="im-hint">Loading your files&hellip;</p> : files.error ? (
+                      <p className="im-hint">Your file storage is not available right now, so emails will go without a CV. ({files.error})</p>
+                    ) : (
+                      <>
+                        {files.list.length > 0 && (
+                          <select className="im-select" value={cvId} onChange={(e) => setCvId(e.target.value)} aria-label="Choose your CV">
+                            <option value="">No attachment</option>
+                            {files.list.map((f) => <option key={f.id} value={f.id}>{f.filename}</option>)}
+                          </select>
+                        )}
+                        <button type="button" className="im-ghost" onClick={() => cvInput.current?.click()} disabled={uploading}><I k="clip" />{uploading ? 'Uploading\u2026' : files.list.length ? 'Upload another' : 'Upload your CV'}</button>
+                        <input ref={cvInput} type="file" hidden accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onCvFile} />
+                      </>
+                    )}
+                  </div>
                   <label>Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
                   <label>Email
                     <textarea ref={bodyRef} rows={12} value={body} onChange={(e) => setBody(e.target.value)} spellCheck />
@@ -385,23 +509,40 @@ export default function IitMailPage() {
                       <dl><dt>To</dt><dd>{mail.to}</dd><dt>Subject</dt><dd>{mail.subject}</dd></dl>
                       <pre>{mail.body}</pre>
                     </div>
+                    <p className={`im-att${cv ? ' on' : ''}`}>
+                      <I k="clip" />
+                      {cv ? <span>{cv.filename} is attached when you send with Gmail</span> : <span>No CV attached. <button type="button" className="im-link" onClick={() => setTab('write')}>Add one</button></span>}
+                    </p>
+                    {promisesCv && !cv && <p className="im-warn">Your email says a CV is attached, but none is selected. Add your CV in <button type="button" onClick={() => setTab('write')}>Write</button>, or change that sentence.</p>}
                     <div className="im-row-btns">
                       <button type="button" className="im-ghost" onClick={() => copy(`To: ${mail.to}\nSubject: ${mail.subject}\n\n${mail.body}`, 'Email copied')}><I k="copy" />Copy</button>
                       <button type="button" className="im-solid" onClick={openMail}><I k="mail" />Open in mail app</button>
                     </div>
-                    {gm.configured && !gm.loading && !gm.connected && (
+                    {gm.loading && <p className="im-hint">Checking Gmail&hellip;</p>}
+                    {!gm.loading && gm.unreachable && (
+                      <p className="im-warn">Could not reach the OPAI server. It may be waking up, which can take up to a minute. <button type="button" onClick={loadStatus}>Try again</button></p>
+                    )}
+                    {!gm.loading && !gm.unreachable && !gm.configured && <p className="im-hint">Sending from Gmail is not set up on the server yet. Use &ldquo;Open in mail app&rdquo; for now.</p>}
+                    {gm.configured && !gm.loading && !gm.unreachable && !gm.connected && (
                       <button type="button" className="im-gmail" onClick={connectGmail}><I k="mail" /> Connect Gmail to send from your account</button>
                     )}
                     {gm.connected && (
                       <div className="im-gm">
-                        <p className="im-hint">Sending as <b>{gm.email}</b>{gm.remaining != null ? ` · ${gm.remaining} left today` : ''} · <button type="button" className="im-link" onClick={disconnectGmail}>Disconnect</button></p>
+                        <p className="im-hint">
+                          <span className={`im-dot ${gm.verified}`} aria-hidden="true" />Sending as <b>{gm.email}</b>
+                          {' \u00b7 '}{gm.verified === 'checking' ? 'checking\u2026' : gm.verified === 'ok' ? 'connection verified' : gm.verified === 'bad' ? 'needs attention' : 'not checked yet'}
+                          {gm.remaining != null ? ` \u00b7 ${gm.remaining} left today` : ''}
+                          {' \u00b7 '}<button type="button" className="im-link" onClick={() => checkGmail(false)} disabled={gm.verified === 'checking'}>Check</button>
+                          {' \u00b7 '}<button type="button" className="im-link" onClick={disconnectGmail}>Disconnect</button>
+                        </p>
                         <div className="im-row-btns">
+                          <button type="button" className="im-ghost" disabled={!!sending || missing.length > 0} onClick={sendTest}>{sending === 'test' ? 'Sending\u2026' : 'Send test to me'}</button>
                           <button type="button" className="im-ghost" disabled={!!sending || missing.length > 0 || done.has(cur.id)} onClick={sendCurrent}>{sending === 'one' ? 'Sending\u2026' : done.has(cur.id) ? 'Already sent' : 'Send this one'}</button>
                           <button type="button" className="im-solid" disabled={!!sending || missing.length > 0 || chosen.every((p) => done.has(p.id))} onClick={sendAll}>{sending === 'all' ? 'Sending\u2026' : `Send all ${chosen.filter((p) => !done.has(p.id)).length}`}</button>
                         </div>
                       </div>
                     )}
-                    <p className="im-hint">Gmail sending only asks permission to send mail (it cannot read your inbox). CV is not attached automatically.</p>
+                    <p className="im-hint">Gmail only gets permission to send mail; it cannot read your inbox. Your CV is attached when one is selected. A draft in your mail app cannot carry it, so attach it by hand there.</p>
                   </div>
                 )
               )}

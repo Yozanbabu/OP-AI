@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from ...core.auth import current_uid
 from ...core.config import get_settings
 from ...db import get_db_server
-from ...models import GmailConnection, SentMail
+from ...integrations.r2 import get_r2_optional
+from ...models import Document, GmailConnection, SentMail
 
 router = APIRouter(prefix="/gmail", tags=["gmail"])
 
@@ -32,6 +33,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+MAX_ATTACH = 10 * 1024 * 1024  # Gmail allows ~25 MB per message; keep room for base64 growth
 EMAIL_RE = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[^@\s<>,;\"]+$")
 
 
@@ -59,6 +61,7 @@ class SendIn(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1, max_length=20000)
     from_name: str | None = Field(None, max_length=80)
+    attachment_id: str | None = Field(None, max_length=64)  # a READY file from the user's own storage (e.g. their CV)
 
 
 @router.get("/connect")
@@ -136,8 +139,52 @@ def disconnect(uid: str = Depends(current_uid), db: Session = Depends(get_db_ser
     revoke_and_forget(db, uid)
 
 
+
+def _load_attachment(db: Session, uid: str, doc_id: str, r2):
+    """Fetch the user's OWN stored file. The row is filtered by the verified uid because this session bypasses RLS."""
+    d = db.scalar(select(Document).where(Document.id == doc_id, Document.user_id == uid, Document.status == "ready"))
+    if not d:
+        raise HTTPException(404, "Attachment not found. Pick your CV again.")
+    if d.size_bytes > MAX_ATTACH:
+        raise HTTPException(413, "Attachment is larger than 10 MB.")
+    if r2 is None:
+        raise HTTPException(503, "File storage is not configured on the server")
+    try:
+        data = r2.get_object(Bucket=get_settings().r2_bucket, Key=d.object_key)["Body"].read(MAX_ATTACH + 1)
+    except Exception:
+        raise HTTPException(502, "Could not read the attachment from storage")
+    if len(data) > MAX_ATTACH:
+        raise HTTPException(413, "Attachment is larger than 10 MB.")
+    return d, data
+
+
+def _access_token(db: Session, row: GmailConnection) -> str:
+    """Exchange the stored refresh token. If the user revoked access at Google, forget the connection."""
+    f, s = _fernet(), get_settings()
+    r = _google(TOKEN_URL, data={"client_id": s.google_client_id, "client_secret": s.google_client_secret,
+                                 "refresh_token": f.decrypt(row.refresh_token_enc.encode()).decode(),
+                                 "grant_type": "refresh_token"})
+    if r.status_code != 200:
+        if "invalid_grant" in r.text:
+            db.delete(row)
+            db.commit()
+            raise HTTPException(409, "Gmail access was removed. Connect again.")
+        raise HTTPException(502, "Google token error")
+    return r.json()["access_token"]
+
+
+@router.get("/check")
+def check(uid: str = Depends(current_uid), db: Session = Depends(get_db_server)):
+    """Prove the saved connection still works (without sending anything)."""
+    row = db.get(GmailConnection, uid)
+    if not row:
+        raise HTTPException(409, "Connect your Gmail first.")
+    _access_token(db, row)
+    return {"ok": True, "email": row.google_email}
+
+
 @router.post("/send")
-def send(body: SendIn, uid: str = Depends(current_uid), db: Session = Depends(get_db_server)):
+def send(body: SendIn, uid: str = Depends(current_uid), db: Session = Depends(get_db_server), r2=Depends(get_r2_optional)):
     f, s = _fernet(), get_settings()
     row = db.get(GmailConnection, uid)  # only THIS user's connection, by verified uid
     if not row:
@@ -150,25 +197,23 @@ def send(body: SendIn, uid: str = Depends(current_uid), db: Session = Depends(ge
     if used >= s.gmail_daily_cap:
         raise HTTPException(429, f"Daily limit of {s.gmail_daily_cap} emails reached. Try again tomorrow.")
 
-    r = _google(TOKEN_URL, data={"client_id": s.google_client_id, "client_secret": s.google_client_secret,
-                                 "refresh_token": f.decrypt(row.refresh_token_enc.encode()).decode(),
-                                 "grant_type": "refresh_token"})
-    if r.status_code != 200:
-        if "invalid_grant" in r.text:  # user revoked access in their Google account
-            db.delete(row)
-            db.commit()
-            raise HTTPException(409, "Gmail access was removed. Connect again.")
-        raise HTTPException(502, "Google token error")
+    attach = _load_attachment(db, uid, body.attachment_id, r2) if body.attachment_id else None  # fail before using the token
+    access = _access_token(db, row)
 
     msg = EmailMessage()
     msg["To"] = to
     msg["Subject"] = body.subject
     msg["From"] = formataddr((body.from_name or "", row.google_email))
     msg.set_content(body.body)
+    if attach:
+        doc, data = attach
+        maintype, _, subtype = (doc.content_type or "application/octet-stream").partition("/")
+        fname = re.sub(r'[\r\n"\\/]', "_", doc.filename)[:120]
+        msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=fname)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     try:
         g = requests.post(SEND_URL, json={"raw": raw}, timeout=20,
-                          headers={"Authorization": f"Bearer {r.json()['access_token']}"})
+                          headers={"Authorization": f"Bearer {access}"})
     except requests.RequestException:
         raise HTTPException(502, "Could not reach Gmail")
     if g.status_code == 429:
@@ -177,4 +222,4 @@ def send(body: SendIn, uid: str = Depends(current_uid), db: Session = Depends(ge
         raise HTTPException(502, "Gmail rejected the message")
     db.add(SentMail(user_id=uid, to_addr=to, subject=body.subject[:300], gmail_message_id=g.json().get("id")))
     db.commit()
-    return {"sent": True, "remaining_today": max(0, s.gmail_daily_cap - used - 1)}
+    return {"sent": True, "attached": bool(attach), "remaining_today": max(0, s.gmail_daily_cap - used - 1)}

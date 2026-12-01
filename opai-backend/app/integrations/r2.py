@@ -18,3 +18,8 @@ def get_r2():
         region_name="auto",
         config=Config(signature_version="s3v4"),
     )
+
+
+def get_r2_optional():
+    """For routes where storage is optional (e.g. sending a Gmail WITHOUT an attachment must work even if R2 is unset)."""
+    return get_r2() if get_settings().r2_account_id else None
