@@ -3,6 +3,7 @@ import './iitmail.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
 import { AREAS, PROFS } from './data.js';
+import { CLOSINGS, DEF_BODY, DEF_SUBJECT, GREETINGS, PRESETS, SUBJECTS, TOKENS, countWords, shortName } from './templates.js';
 import { api, uploadFile } from '../lib/api.js';
 
 initTheme();
@@ -28,23 +29,9 @@ const DEFAULT_LINE = {
   other: "I came across your research and would love to learn from the work your group is doing.",
 };
 
+const DEF_STYLE = { greeting: 'Dear', closing: 'Warm regards' };
 const DEF_SENDER = { name: '', college: '', year: '', links: '', about: '' };
 const MAX_CV = 10 * 1024 * 1024; // the server refuses bigger attachments
-const DEF_SUBJECT = 'Research internship enquiry — {{sender}}';
-const DEF_BODY = `Dear {{name}},
-
-I am {{sender}}, a {{year}} student at {{college}}. {{line}}
-
-I would be grateful for a chance to work with your group as a research intern. I have attached my CV and can share my projects and code on request.
-
-{{links}}
-
-Thank you for your time and consideration.
-
-Warm regards,
-{{sender}}
-{{college}}`;
-const TOKENS = [['name', 'Professor'], ['sender', 'My name'], ['college', 'College'], ['year', 'Year'], ['line', 'Personal line'], ['links', 'Links']];
 
 /* ---------- storage ---------- */
 const KEY = 'opai-iitmail-v1';
@@ -79,13 +66,15 @@ function Hl({ text, q }) {
 function fill(tpl, vars) {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] ?? ''));
 }
-function build(p, s, subject, body, custom) {
+function build(p, s, subject, body, custom, style = DEF_STYLE) {
+  const lineText = (custom[p.id] ?? '').trim() || p.line || DEFAULT_LINE[p.area] || DEFAULT_LINE.other;
   const vars = {
-    name: p.name, sender: s.name || '[Your name]', college: s.college || '[Your college]', year: s.year || '[year]',
-    line: (custom[p.id] ?? '').trim() || p.line || DEFAULT_LINE[p.area] || DEFAULT_LINE.other, links: s.links,
+    name: p.name, short: shortName(p.name), area: (AREAS[p.area] || 'your field').toLowerCase(),
+    sender: s.name || '[Your name]', college: s.college || '[Your college]', year: s.year || '[year]',
+    line: lineText, links: s.links, greeting: style.greeting, closing: style.closing,
   };
   return {
-    to: p.email,
+    to: p.email, lineText,
     subject: fill(subject, vars).trim(),
     body: fill(body, vars).replace(/\n{3,}/g, '\n\n').trim(),
   };
@@ -105,6 +94,8 @@ export default function IitMailPage() {
   const [subject, setSubject] = useState(saved.subject || DEF_SUBJECT);
   const [body, setBody] = useState(saved.body || DEF_BODY);
   const [cvId, setCvId] = useState(saved.cvId || '');
+  const [style, setStyle] = useState({ ...DEF_STYLE, ...(saved.style || {}) });
+  const [hist, setHist] = useState([]); // earlier subject/body, so a preset can be undone
   const [tab, setTab] = useState('list');
   const [pi, setPi] = useState(0);
   const [open, setOpen] = useState(false); // mobile drawer
@@ -113,8 +104,8 @@ export default function IitMailPage() {
   const searchRef = useRef(null);
 
   useEffect(() => {
-    try { localStorage.setItem(KEY, JSON.stringify({ sel, done: [...done], custom, sender, subject, body, cvId })); } catch { /* private mode */ }
-  }, [sel, done, custom, sender, subject, body, cvId]);
+    try { localStorage.setItem(KEY, JSON.stringify({ sel, done: [...done], custom, sender, subject, body, cvId, style })); } catch { /* private mode */ }
+  }, [sel, done, custom, sender, subject, body, cvId, style]);
 
   useEffect(() => {
     const k = (e) => {
@@ -144,8 +135,26 @@ export default function IitMailPage() {
   const chosen = sel.map((id) => BY_ID[id]).filter(Boolean);
   const ci = Math.max(0, Math.min(pi, chosen.length - 1));
   const cur = chosen[ci];
-  const mail = cur ? build(cur, sender, subject, body, custom) : null;
+  const mail = cur ? build(cur, sender, subject, body, custom, style) : null;
   const missing = ['name', 'college', 'year'].filter((k) => !sender[k].trim());
+
+  const remember = () => setHist((h) => [...h.slice(-9), { subject, body }]);
+  const applyPreset = (pr) => { remember(); setSubject(pr.subject); setBody(pr.body); setToast(`${pr.label} style applied`); };
+  const undo = () => {
+    const last = hist[hist.length - 1];
+    if (!last) return;
+    setSubject(last.subject); setBody(last.body); setHist((h) => h.slice(0, -1)); setToast('Undone');
+  };
+  const sample = build(cur || chosen[0] || LIST[0], sender, subject, body, custom, style); // what the email looks like for one real professor
+  const words = countWords(sample.body);
+  const usesStyle = /\{\{(greeting|closing)\}\}/.test(body);
+  const checks = [
+    { ok: words >= 60 && words <= 180, text: words < 60 ? `Quite short (${words} words). A little context helps.` : words > 180 ? `Long (${words} words). Professors skim, so aim for under 180.` : `Good length (${words} words).` },
+    { ok: sample.subject.length > 0 && sample.subject.length <= 70, text: sample.subject.length > 70 ? `Subject is ${sample.subject.length} characters. Under 70 shows fully on a phone.` : 'Subject length is good.' },
+    { ok: /\{\{(name|short)\}\}/.test(body), text: /\{\{(name|short)\}\}/.test(body) ? 'Addresses the professor by name.' : 'Does not use the professor\u2019s name. Add the Prof. surname field.' },
+    { ok: /\{\{line\}\}/.test(body), text: /\{\{line\}\}/.test(body) ? 'Includes the personal line for their research.' : 'Missing the Personal line field, so every email reads the same.' },
+    { ok: !/\[(Your name|Your college|year)\]/.test(sample.subject + sample.body), text: /\[(Your name|Your college|year)\]/.test(sample.subject + sample.body) ? 'Some of your details are still blank above.' : 'Your details are filled in.' },
+  ];
 
   const insert = (tok) => {
     const el = bodyRef.current; const t = `{{${tok}}}`;
@@ -270,7 +279,7 @@ export default function IitMailPage() {
 
   /* ---------- sending ---------- */
   const sendOne = async (p, test) => {
-    const m = build(p, sender, subject, body, custom);
+    const m = build(p, sender, subject, body, custom, style);
     const r = await api('/gmail/send', {
       method: 'POST', timeout: 60000,
       body: { to: test ? gm.email : m.to, subject: test ? `[TEST] ${m.subject}` : m.subject, body: m.body, from_name: sender.name.trim() || null, attachment_id: cv ? cv.id : null },
@@ -478,15 +487,45 @@ export default function IitMailPage() {
                       </>
                     )}
                   </div>
-                  <label>Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+                  <div className="im-styles">
+                    <span className="im-cv-t">Email style <small>(pick one, then edit freely)</small></span>
+                    <div className="im-presets" role="group" aria-label="Email styles">
+                      {PRESETS.map((pr) => (
+                        <button type="button" key={pr.id} className={subject === pr.subject && body === pr.body ? 'on' : ''} aria-pressed={subject === pr.subject && body === pr.body} onClick={() => applyPreset(pr)}>
+                          <b>{pr.label}</b><small>{pr.note}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="im-two">
+                    <label>Greeting
+                      <select className="im-select im-sel2" value={style.greeting} onChange={(e) => setStyle({ ...style, greeting: e.target.value })}>{GREETINGS.map((g) => <option key={g}>{g}</option>)}</select>
+                    </label>
+                    <label>Closing
+                      <select className="im-select im-sel2" value={style.closing} onChange={(e) => setStyle({ ...style, closing: e.target.value })}>{CLOSINGS.map((g) => <option key={g}>{g}</option>)}</select>
+                    </label>
+                  </div>
+                  {!usesStyle && <p className="im-hint">Your email does not use the Greeting or Closing fields yet. Pick an email style above, or add them with the buttons below.</p>}
+                  <label>Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} />
+                    <span className={`im-count${sample.subject.length > 70 ? ' warn' : ''}`}>{sample.subject.length} characters</span>
+                  </label>
+                  <div className="im-subs" role="group" aria-label="Subject ideas">
+                    {SUBJECTS.map((x) => <button type="button" key={x} onClick={() => { remember(); setSubject(x); }}>{build(cur || chosen[0] || LIST[0], sender, x, '', custom, style).subject}</button>)}
+                  </div>
                   <label>Email
-                    <textarea ref={bodyRef} rows={12} value={body} onChange={(e) => setBody(e.target.value)} spellCheck />
+                    <textarea ref={bodyRef} rows={14} value={body} onChange={(e) => setBody(e.target.value)} spellCheck />
+                    <span className="im-count">{words} words &middot; about {Math.max(1, Math.round(words / 200 * 60))} seconds to read</span>
                   </label>
                   <div className="im-toks" role="group" aria-label="Insert a field">
                     {TOKENS.map(([k, l]) => <button type="button" key={k} onClick={() => insert(k)}>{l}</button>)}
                   </div>
+                  <ul className="im-checks" aria-label="Email checklist">
+                    {checks.map((c) => <li key={c.text} className={c.ok ? 'ok' : 'warn'}><I k={c.ok ? 'check' : 'x'} /><span>{c.text}</span></li>)}
+                    {promisesCv && !cv && <li className="warn"><I k="x" /><span>Says a CV is attached, but none is selected below.</span></li>}
+                  </ul>
                   <div className="im-row-btns">
-                    <button type="button" className="im-ghost" onClick={() => { setSubject(DEF_SUBJECT); setBody(DEF_BODY); }}>Reset template</button>
+                    <button type="button" className="im-ghost" onClick={undo} disabled={!hist.length}>Undo</button>
+                    <button type="button" className="im-ghost" onClick={() => { remember(); setSubject(DEF_SUBJECT); setBody(DEF_BODY); setStyle(DEF_STYLE); }}>Reset</button>
                     <button type="button" className="im-solid" onClick={() => setTab('preview')}>Next: preview</button>
                   </div>
                 </div>
@@ -507,7 +546,10 @@ export default function IitMailPage() {
                     )}
                     <div className="im-mail">
                       <dl><dt>To</dt><dd>{mail.to}</dd><dt>Subject</dt><dd>{mail.subject}</dd></dl>
-                      <pre>{mail.body}</pre>
+                      <pre>{(() => {
+                        const i = mail.lineText ? mail.body.indexOf(mail.lineText) : -1;
+                        return i < 0 ? mail.body : <>{mail.body.slice(0, i)}<mark title="Personal line for this professor">{mail.lineText}</mark>{mail.body.slice(i + mail.lineText.length)}</>;
+                      })()}</pre>
                     </div>
                     <p className={`im-att${cv ? ' on' : ''}`}>
                       <I k="clip" />
