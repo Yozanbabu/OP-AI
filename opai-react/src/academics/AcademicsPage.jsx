@@ -6,7 +6,7 @@ import Markdown from '../karna/Markdown.jsx';
 import '../karna/markdown.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
-import { findSubjectSection, generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
+import { findSubjectSection, listSubjects, matchSubject, generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
 
 initTheme();
 
@@ -15,6 +15,7 @@ const KEY = 'opai-academics-v1';
 const CW = 300, CH = 212, GAP = 24, UX = 400, COLS = 3, UH = CH + GAP; // unit card size and grid
 const SW = COLS * CW + (COLS - 1) * GAP; // study frame width = unit grid width
 const STEPS = ['syllabus', 'subject', 'units', 'style', 'study'];
+const STEP_NAME = { syllabus: 'Add syllabus', subject: 'Pick subject', units: 'Check units', style: 'Question style', study: 'Ready to study' };
 const STYLE_LABEL = { mixed: 'Mixed (2, 5 and 10 marks)', short: 'Short (2 and 5 marks)', long: 'Long (5 and 10 marks)' };
 
 const SAMPLE = `Operating Systems
@@ -157,7 +158,8 @@ function respond(a, text) {
   if (a.step === 'study') {
     return { patch: {}, msgs: [ai('Your workspace is ready. Tap a unit on the canvas to open it. You can still edit with `rename`, `remove`, `topics` or `add unit`, or say `style short` to change the questions.')] };
   }
-  return { patch: {}, msgs: [ai('I did not catch that. Press Next to continue, or edit the units with `rename`, `remove`, `topics` or `add unit`.', { chips: [NEXT] })] };
+  const lead = /^(no|nope|wrong|change|edit|fix|not right)$/.test(l) ? 'Okay, what should change?' : /^(rename|remove|delete|topics|add)\b/.test(l) ? 'I need the full command.' : 'I did not catch that.';
+  return { patch: {}, msgs: [ai(`${lead} Try: \`rename 2 to Graph Theory\`, \`remove 3\`, \`topics 1: logic, sets\` or \`add unit Title: topic, topic\`. If the list is right, press Next.`, { chips: [NEXT] })] };
 }
 
 function finalize(a) {
@@ -186,6 +188,7 @@ export default function AcademicsPage() {
   const [ansBusy, setAnsBusy] = useState(null);
   const [ansErr, setAnsErr] = useState('');
   const ansCtl = useRef(null);
+  const subjList = useRef([]); // subjects found inside a big PDF
   const fullText = useRef(''); // whole text of a long multi-subject PDF, kept only while setting up
   useEffect(() => () => controller.current?.abort(), []);
   const [drag, setDrag] = useState(false);
@@ -280,9 +283,14 @@ export default function AcademicsPage() {
   const ingest = async (body, name) => {
     if (body.trim().length > 14000) { /* a big PDF holds many subjects: ask which one before reading anything */
       fullText.current = body;
-      addMsgs([
+      subjList.current = listSubjects(body);
+      const found = subjList.current;
+      addMsgs(found.length ? [
+        ai(`This file has ${found.length} subjects. Which one do you want to study?`, { list: found.slice(0, 80).map((c, i) => `${i + 1}. ${c.title}`) }),
+        ai('Type its number, its name, or a short code like `DLCO`.'),
+      ] : [
         ai(`${name} is long (${Math.round(body.length / 1000)}k characters), so it probably covers many subjects.`),
-        ai('Which subject should I study from it? Type its name or short code, as printed in the PDF.', { chips: [] }),
+        ai('Which subject should I study from it? Type its full name as printed in the PDF.'),
       ], { syl: { name, text: body.slice(0, 14000) }, units: [], subject: '', step: 'subject', studyId: null, openQ: null, packs: {}, seen: [] });
       return;
     }
@@ -305,21 +313,32 @@ export default function AcademicsPage() {
     running.current = true; setBusy(true); addMsgs([{ r: 'me', t: v.slice(0, 220) }]);
     const name = v.replace(/^subject\s*[:\-]?\s*/i, '').slice(0, 80);
     try {
-      const hit = findSubjectSection(fullText.current || syl.text, name);
+      let hit = null; let matched = '';
+      if (subjList.current.length) {
+        const m = matchSubject(subjList.current, name);
+        if (m.options) {
+          addMsgs([ai('That fits more than one subject. Which one?', { list: m.options.map((o, i) => `${i + 1}. ${o.title}`), chips: m.options.map((o) => ({ label: o.title, say: o.title })) })]);
+          return;
+        }
+        if (m.hit) { hit = { text: m.hit.text }; matched = m.hit.title; }
+      }
+      if (!hit && !/^\d{1,3}$/.test(name)) hit = findSubjectSection(fullText.current || syl.text, name);
       if (!hit) {
-        addMsgs([ai(`I could not find ${name} with unit headings in this file.${fullText.current ? '' : ' The full file is no longer loaded, so upload it again.'} Try the full course title exactly as printed in the PDF.`)]);
+        addMsgs([ai(subjList.current.length
+          ? `I could not match "${name}". Type a number from the list, or part of the subject name.`
+          : `I could not find "${name}" with unit headings in this file.${fullText.current ? '' : ' The full file is no longer loaded, so upload it again.'} Try the full course title as printed in the PDF.`)]);
         return;
       }
-      let parsedUnits; let subj = name;
+      let parsedUnits; let subj = matched || name;
       try {
         const parsed = await api('/academics/ai/parse', { method: 'POST', body: { text: hit.text.slice(0, 14000) }, timeout: 120000 });
         if (!parsed.units.length) throw new Error('none');
-        parsedUnits = parsed.units.map((u) => ({ ...u, id: newId() })); subj = parsed.subject || name;
+        parsedUnits = parsed.units.map((u) => ({ ...u, id: newId() })); subj = matched || parsed.subject || name;
       } catch { parsedUnits = parseUnits(hit.text); }
       if (!parsedUnits.length) { addMsgs([ai(`I found ${name}, but could not read its units. Paste that subject's syllabus text here instead.`)]); return; }
-      fullText.current = '';
+      fullText.current = ''; subjList.current = [];
       addMsgs([
-        ai(`Found ${name} in the file. Here are its ${parsedUnits.length} units:`, { list: unitLines(parsedUnits) }),
+        ai(`Got it: ${subj}. Here are its ${parsedUnits.length} units:`, { list: unitLines(parsedUnits) }),
         ai('Fix anything with `rename 2 to ...`, `remove 3`, `topics 1: a, b, c` or `add unit Title: topic, topic`. Press Next when the list is right.', { chips: [{ label: 'Next', say: 'next' }] }),
       ], { subject: subj, units: parsedUnits, step: 'units', syl: { name: syl.name, text: hit.text.slice(0, 14000) }, studyId: null, openQ: null, packs: {}, seen: [] });
     } finally { running.current = false; setBusy(false); }
@@ -512,18 +531,30 @@ export default function AcademicsPage() {
                   </div>
                 </div>
                 <h2>{study.title}</h2>
-                <div className="ac-ai-bar"><span>{savedPack ? 'AI study pack' : 'Local study outlines'}</span><button type="button" onClick={generatePack} disabled={packBusy || busy}>{packBusy ? 'Generating…' : savedPack ? 'Regenerate AI pack' : 'Generate AI study pack'}</button></div>
+                <div className={`ac-ai-bar ${savedPack ? 'ok' : 'todo'}`}>
+                  <span>{savedPack ? 'AI study pack ready. Open any question for the answer points.' : 'These are basic templates. Generate the AI study pack to get real explanations and answer points.'}</span>
+                  <button type="button" onClick={generatePack} disabled={packBusy || busy}>{packBusy ? 'Generating…' : savedPack ? 'Regenerate' : 'Generate AI study pack'}</button>
+                </div>
                 {packError && <p className="ac-ai-error" role="alert">{packError}</p>}
               </header>
               <div className="ac-cols">
                 <div className="ac-sum">
                   <h4>Summary</h4>
-                  <p>{summary.intro}</p>
-                  <ul>
-                    {summary.points.map((p) => <li key={p.topic}><b>{p.topic}</b><span>{p.note}</span></li>)}
-                  </ul>
-                  <h5>Quick revision</h5>
-                  <ol>{summary.revise.map((r) => <li key={r}>{r}</li>)}</ol>
+                  {savedPack ? (
+                    <>
+                      <p>{summary.intro}</p>
+                      <ul>
+                        {summary.points.map((p) => <li key={p.topic}><b>{p.topic}</b><span>{p.note}</span></li>)}
+                      </ul>
+                      <h5>Quick revision</h5>
+                      <ol>{summary.revise.map((r) => <li key={r}>{r}</li>)}</ol>
+                    </>
+                  ) : (
+                    <>
+                      <p>{summary.points.length} {summary.points.length === 1 ? 'topic' : 'topics'} in this unit:</p>
+                      <div className="ac-tchips">{summary.points.map((p) => <span key={p.topic}>{p.topic}</span>)}</div>
+                    </>
+                  )}
                 </div>
                 <div className="ac-qs">
                   <h4>Questions <small>{questions.length}</small></h4>
@@ -592,6 +623,7 @@ export default function AcademicsPage() {
           <div className="ac-steps" aria-label={`Step ${STEPS.indexOf(step) + 1} of ${STEPS.length}`}>
             {STEPS.map((s, i) => <b key={s} className={i <= STEPS.indexOf(step) ? 'on' : ''} />)}
           </div>
+          <span className="ac-stepn">{STEPS.indexOf(step) + 1}/{STEPS.length} · {STEP_NAME[step]}</span>
           <button type="button" className="ac-x" onClick={() => setChatOpen(false)} aria-label="Collapse chat"><I k="collapse" /></button>
         </header>
         <div className="ac-log" ref={logRef}>

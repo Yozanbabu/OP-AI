@@ -130,15 +130,16 @@ export function findSubjectSection(full, query, span = 12000) {
     const re = new RegExp(words.filter((w) => w !== 'and').join(sep), 'gi');
     for (const m of full.matchAll(re)) spots.add(m.index);
   }
-  const acr = new Set((raw.match(/\b[A-Z]{2,8}\b/g) || []));
-  if (words.length === 1 && words[0].length <= 8) acr.add(words[0].toUpperCase());
+  const acr = new Set();
+  const compactQ = raw.replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (compactQ.length >= 3 && compactQ.length <= 8 && raw.split(/\s+/).every((w) => w.length <= 4)) acr.add(compactQ);
   if (acr.size) {
     let off = 0;
     for (const line of full.split(/\r?\n/)) {
       const t = line.trim();
       if (t.length >= 4 && t.length <= 110) {
         const ini = t.split(/[\s\-\u2010-\u2015&,()]+/).filter((w) => w && !SMALL.has(w.toLowerCase())).map((w) => w[0].toUpperCase()).join('');
-        if (acr.has(ini) || [...acr].some((a) => new RegExp(`\\b${a}\\b`).test(t))) spots.add(off + (line.length - line.trimStart().length));
+        if (acr.has(ini)) spots.add(off + (line.length - line.trimStart().length));
       }
       off += line.length + 1;
     }
@@ -162,4 +163,60 @@ export function findSubjectSection(full, query, span = 12000) {
     if (!best || score > best.score) best = { text: win.trim(), score, at };
   }
   return best && best.score >= 1 ? best : null;
+}
+
+
+/* ---------- list every subject in a big PDF, then match what the student typed ---------- */
+const TITLE = /^[A-Za-z][A-Za-z &,\-\u2010-\u2015()/.]{4,80}$/;
+const NOT_TITLE = /\b(year|sem|semester|b\.?\s?tech|course|objectives?|outcomes?|prerequisites?|credits?|unit|ltpc|syllabus|textbooks?|references?)\b/i;
+const initials = (t, keepSmall = false) => t.split(/[\s\-\u2010-\u2015&,()/]+/).filter((w) => w && (keepSmall || !SMALL.has(w.toLowerCase()))).map((w) => w[0].toUpperCase()).join('');
+export const titleCase = (t) => (t === t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s(&-])([a-z])/g, (_m, a, b) => a + b.toUpperCase()).replace(/\b(And|Of|The|In|For|To)\b(?!$)/g, (w) => w.toLowerCase()) : t);
+
+/* Each course in a syllabus book starts: TITLE, year/sem line, credits, "Course Objectives". Find the TITLE above every
+   "Course Objectives" line, and cut each course where the next one begins. */
+export function listSubjects(full, span = 14000) {
+  const rows = []; let off = 0;
+  for (const l of full.split(/\r?\n/)) { rows.push({ t: l.trim(), at: off }); off += l.length + 1; }
+  const starts = [];
+  rows.forEach((r, i) => {
+    if (!/^course\s+objectives?\b/i.test(r.t)) return;
+    let seen = 0;
+    for (let k = i - 1; k >= 0 && seen < 7; k -= 1) {
+      const t = rows[k].t; if (!t) continue; seen += 1;
+      if (TITLE.test(t) && !NOT_TITLE.test(t) && t.split(/\s+/).length <= 10) { starts.push({ title: t.replace(/\s+/g, ' '), at: rows[k].at }); break; }
+    }
+  });
+  const out = [];
+  starts.forEach((c, i) => {
+    const end = Math.min(c.at + span, starts[i + 1] ? starts[i + 1].at : full.length);
+    const text = full.slice(c.at, end).trim();
+    const units = unitHeads(text).length;
+    if (units >= 1) out.push({ title: titleCase(c.title), text, units });
+  });
+  const seenT = new Map();
+  out.forEach((o) => { const k = o.title.toLowerCase(); if (!seenT.has(k) || seenT.get(k).units < o.units) seenT.set(k, o); });
+  return [...seenT.values()];
+}
+
+/* "dl co", "DLCO", "digital logic", "3" all find the same course. Returns { hit } or { options } when several fit. */
+export function matchSubject(list, query) {
+  const raw = query.replace(/\b(subject|course)\b\s*[:-]?/gi, ' ').trim();
+  if (!raw || !list.length) return {};
+  if (/^\d{1,3}$/.test(raw)) { const c = list[Number(raw) - 1]; return c ? { hit: c } : {}; }
+  const low = raw.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const compact = raw.replace(/[^A-Za-z]/g, '').toUpperCase();
+  const qWords = low.split(' ').filter((w) => w && w !== 'and');
+  const scored = list.map((c) => {
+    const t = c.title.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const tWords = t.split(' ').filter((w) => w && w !== 'and');
+    let sc = 0;
+    if (t === low) sc = 100;
+    else if (compact.length >= 2 && (initials(c.title) === compact || initials(c.title, true) === compact)) sc = 90;
+    else if (t.includes(low) || low.includes(t)) sc = 70;
+    else if (qWords.length && qWords.every((w) => tWords.some((x) => x.startsWith(w)))) sc = 60;
+    return { c, sc };
+  }).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+  if (!scored.length) return {};
+  const top = scored.filter((x) => x.sc === scored[0].sc);
+  return top.length === 1 || scored[0].sc >= 90 ? { hit: scored[0].c } : { options: top.slice(0, 6).map((x) => x.c) };
 }

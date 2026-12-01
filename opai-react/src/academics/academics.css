@@ -232,3 +232,12 @@ svg{display:block}
 @keyframes ac-nudge{50%{transform:translateX(2px)}}
 .ac-in:focus-within{box-shadow:0 0 0 3px var(--accbg)}
 @media(prefers-reduced-motion:reduce){.ac-canvas::before,.ac-canvas::after{animation:none}.ac-links path{animation:none;stroke-dashoffset:0}}
+
+/* ---------- clarity pass ---------- */
+.ac-stepn{flex:none;font:600 11.5px 'Space Grotesk',monospace;color:var(--mute2);white-space:nowrap}
+.ac-ai-bar.todo{padding:14px 16px;border-radius:14px;border:1px solid var(--acc);background:var(--accbg);color:var(--fg);font-size:13px;line-height:1.45}
+.ac-ai-bar.todo button{flex:none;border:0;background:var(--btn);color:var(--btnfg);font-weight:700;padding:10px 16px}
+.ac-ai-bar.ok{color:var(--ok);font-weight:600}
+.ac-tchips{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.ac-tchips span{padding:6px 11px;border-radius:999px;background:var(--chip);border:1px solid var(--line);font-size:12.5px;line-height:1.3;color:var(--fg);animation:ac-reveal .4s both}
+@media(max-width:760px){.ac-stepn{display:none}.ac-ai-bar.todo{flex-direction:column;align-items:stretch}}
