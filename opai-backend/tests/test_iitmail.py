@@ -124,3 +124,15 @@ def test_attachment_failure_happens_before_token_use(c, g, monkeypatch):  # noqa
     n = len(g.calls)
     assert c.post("/gmail/send", json={**MAIL, "attachment_id": doc_id}, headers=A).status_code == 502
     assert len(g.calls) == n  # never even asked Google for a token
+
+
+# ---------- storage not configured: clear error, never a CORS-looking crash ----------
+def test_storage_without_r2_is_503_with_cors_header(c):
+    from app.core.config import get_settings
+    from app.integrations.r2 import get_r2
+    app.dependency_overrides.pop(get_r2, None)  # use the REAL dependency (R2 is not configured in tests)
+    origin = get_settings().frontend_url
+    r = c.post("/storage/upload-url", headers={**A, "Origin": origin},
+               json={"filename": "cv.pdf", "content_type": "application/pdf", "size": 1000, "module": "resumes"})
+    assert r.status_code == 503 and "not set up" in r.json()["detail"]
+    assert r.headers.get("access-control-allow-origin") == origin  # the browser can read the message
