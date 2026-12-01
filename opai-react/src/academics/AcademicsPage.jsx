@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import './academics.css';
 import { api } from '../lib/api.js';
 import { stream } from '../lib/stream.js';
+import Markdown from '../karna/Markdown.jsx';
+import '../karna/markdown.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
 import { generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
@@ -180,6 +182,10 @@ export default function AcademicsPage() {
   const running = useRef(false);
   const packRunning = useRef(false);
   const controller = useRef(null);
+  const [ans, setAns] = useState({}); // model answers by question id (kept for this visit only)
+  const [ansBusy, setAnsBusy] = useState(null);
+  const [ansErr, setAnsErr] = useState('');
+  const ansCtl = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
   const [drag, setDrag] = useState(false);
   const canvasRef = useRef(null);
@@ -357,9 +363,21 @@ export default function AcademicsPage() {
     const key = packKey(study);
     try {
       const result = await api('/academics/ai/study-pack', { method:'POST', body:context(study), timeout:120000 });
-      setApp(s => ({...s, openQ:null, packs:Object.fromEntries([...Object.entries(s.packs || {}).filter(([k])=>k!==key).slice(-9),[key,result]])}));
+      setAns({}); setApp(s => ({...s, openQ:null, packs:Object.fromEntries([...Object.entries(s.packs || {}).filter(([k])=>k!==key).slice(-9),[key,result]])}));
     } catch(e) { setPackError(e.message); }
     finally { packRunning.current = false; setPackBusy(false); }
+  };
+  const writeAnswer = async (q) => {
+    if (ansBusy || running.current || packRunning.current || !study) return;
+    setAnsBusy(q.id); setAnsErr(''); setAns((s) => ({ ...s, [q.id]: '' }));
+    const ctl = new AbortController(); ansCtl.current = ctl;
+    let text = '';
+    try {
+      await stream('/academics/ai/answer/stream', { ...context(study), question: q.text.slice(0, 300), marks: q.marks }, (d) => { text += d; setAns((s) => ({ ...s, [q.id]: text })); }, ctl.signal);
+    } catch (e) {
+      if (ctl.signal.aborted) { if (!text) setAns((s) => { const n = { ...s }; delete n[q.id]; return n; }); }
+      else { setAnsErr(`AI unavailable: ${e.message}`); setAns((s) => { const n = { ...s }; if (!text) delete n[q.id]; return n; }); }
+    } finally { ansCtl.current = null; setAnsBusy(null); }
   };
   const activeQ = questions.find((q) => q.id === openQ);
   const sx = Math.round(view.x), sy = Math.round(view.y);
@@ -413,9 +431,20 @@ export default function AcademicsPage() {
             </section>
           )}
 
+          {syl && units.length > 0 && (
+            <svg className="ac-links" width="1" height="1" aria-hidden="true">
+              {units.filter((_, i) => i % COLS === 0).map((u, r) => {
+                const y = r * UH + CH / 2;
+                return <path key={u.id} d={`M340 70 C 372 70, 368 ${y}, ${UX} ${y}`} pathLength="1" style={{ '--d': `${r * 90}ms` }} />;
+              })}
+            </svg>
+          )}
+
           {units.map((u, i) => {
-            const done = generateQuestions(subject, u, style).filter((q) => seen.has(q.id)).length;
-            const tot = generateQuestions(subject, u, style).length;
+            const pk = app.packs?.[packKey(u)];
+            const qs = pk ? pk.questions.map((_, k) => `${u.id}:ai:${style}:${k}`) : generateQuestions(subject, u, style).map((q) => q.id);
+            const done = qs.filter((id) => seen.has(id)).length;
+            const tot = qs.length;
             const on = studyId === u.id && unlocked;
             return (
               <section key={u.id} data-f={u.id} className={`ac-frame ac-unit${on ? ' on' : ''}`} style={{ left: UX + (i % COLS) * (CW + GAP), top: Math.floor(i / COLS) * UH, width: CW, height: CH, '--i': i }}>
@@ -429,7 +458,7 @@ export default function AcademicsPage() {
                   {unlocked ? (
                     <>
                       <button type="button" className="ac-study" onClick={() => openUnit(u)}>{on ? 'Open' : 'Study'}</button>
-                      <span className="ac-prog">{done}/{tot} reviewed</span>
+                      <span className="ac-prog"><span className="ac-bar" aria-hidden="true"><i style={{ width: `${tot ? Math.round((done / tot) * 100) : 0}%` }} /></span>{done}/{tot} reviewed</span>
                     </>
                   ) : <span className="ac-prog">Locked until you finalize</span>}
                 </div>
@@ -478,6 +507,17 @@ export default function AcademicsPage() {
                             <div className="ac-ans">
                               <p className="ac-ans-h">{savedPack ? "Answer points" : "Answer outline"} <small>about {q.minutes} min</small></p>
                               <ol>{q.steps.map(([a, b]) => <li key={a}><b>{a}</b>{b}</li>)}</ol>
+                              <div className="ac-model">
+                                {!ans[q.id] && ansBusy !== q.id && <button type="button" className="ac-mbtn" onClick={() => writeAnswer(q)} disabled={!!ansBusy || busy || packBusy}>Write full model answer</button>}
+                                {ansBusy === q.id && <button type="button" className="ac-mbtn" onClick={() => ansCtl.current?.abort()}>Stop</button>}
+                                {ansErr && ansBusy === null && openQ === q.id && <p className="ac-ai-error" role="alert">{ansErr}</p>}
+                                {(ans[q.id] || ansBusy === q.id) && (
+                                  <div className={`ac-model-body${ansBusy === q.id ? ' live' : ''}`}>
+                                    {ans[q.id] ? <Markdown t={ans[q.id]} /> : <p className="ac-dots"><i /><i /><i /></p>}
+                                    {ans[q.id] && ansBusy === null && <button type="button" className="ac-mbtn ghost" onClick={() => writeAnswer(q)} disabled={busy || packBusy}>Rewrite</button>}
+                                  </div>
+                                )}
+                              </div>
                               {(() => {
                                 const rel = questions.filter((r) => r.id !== q.id && r.topic === q.topic).slice(0, 3);
                                 return rel.length ? (
@@ -492,7 +532,7 @@ export default function AcademicsPage() {
                   </ul>
                 </div>
               </div>
-              <p className="ac-note">{savedPack ? "AI-generated practice material. Verify important facts against your syllabus." : "Local outlines are available offline. Generate an AI study pack for detailed answer points."}</p>
+              <p className="ac-note">{savedPack ? "AI-generated practice material. Verify important facts against your syllabus." : "Local outlines work offline. Generate an AI study pack for detailed answer points, or open a question and write a full model answer."}</p>
             </section>
           )}
         </div>
@@ -514,7 +554,7 @@ export default function AcademicsPage() {
       {!chatOpen && <button type="button" className="ac-chatfab" onClick={() => setChatOpen(true)} aria-label="Open chat"><I k="chat" /></button>}
       <aside className={`ac-chat${chatOpen ? '' : ' shut'}`} aria-label="KARNA chat">
         <header>
-          <span className="ac-badge"><i />KARNA</span>
+          <span className={`ac-badge${busy || packBusy || ansBusy ? ' live' : ''}`}><i />KARNA</span>
           <div className="ac-steps" aria-label={`Step ${STEPS.indexOf(step) + 1} of ${STEPS.length}`}>
             {STEPS.map((s, i) => <b key={s} className={i <= STEPS.indexOf(step) ? 'on' : ''} />)}
           </div>
@@ -523,14 +563,14 @@ export default function AcademicsPage() {
         <div className="ac-log" ref={logRef}>
           {msgs.map((m, i) => (
             <div key={i} className={`ac-msg ${m.r}`}>
-              <p><Rich t={m.t} /></p>
+              {m.r === 'ai' ? <Markdown t={m.t} /> : <p><Rich t={m.t} /></p>}
               {m.list && <ol>{m.list.map((s) => <li key={s}>{s.replace(/^\d+\.\s/, '')}</li>)}</ol>}
               {m.chips && (
                 <div className="ac-chips">{m.chips.map((c) => <button type="button" key={c.label} onClick={() => send(c.say, c.label)}>{c.label}</button>)}</div>
               )}
             </div>
           ))}
-          {busy && <div className="ac-msg ai" role="status">{live ? <p className="ac-stream">{live}</p> : <p className="ac-dots"><i /><i /><i /></p>}</div>}
+          {busy && <div className="ac-msg ai" role="status">{live ? <div className="ac-live"><Markdown t={live} /></div> : <p className="ac-dots"><i /><i /><i /></p>}</div>}
         </div>
         <form className="ac-in" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <textarea

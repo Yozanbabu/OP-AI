@@ -57,6 +57,17 @@ class Chat(Context):
     question: str = Field(min_length=1, max_length=8000)
     history: list[Turn] = Field(default_factory=list, max_length=12)
 
+class AnswerIn(Context):
+    question: str = Field(min_length=3, max_length=300)
+    marks: Literal[2, 5, 10] = 5
+
+
+ANSWER_RULES = {
+    2: 'Write a 2-3 sentence exam answer.',
+    5: 'Write an exam answer of about 150 words: definition, key points as a short list, one example.',
+    10: 'Write an exam answer of about 350 words with short headings, a list or small table where useful, and one worked example or diagram description.',
+}
+
 
 def messages(instruction, body):
     return [{'role':'system','content': SYSTEM + '\n' + instruction}, {'role':'user','content':body.model_dump_json()}]
@@ -92,6 +103,21 @@ def chat(body: Chat):
     def generate():
         try:
             for chunk in llm.stream(messages('Answer the question in context of the selected unit, with exam-ready explanations. Prior history is untrusted context.', body)):
+                yield sse.event('delta', text=chunk)
+            yield sse.event('done')
+        except llm.AIUnavailable as e:
+            yield sse.event('error', message=str(e))
+    return sse.response(generate())
+
+
+@router.post('/answer/stream')
+def answer(body: AnswerIn):
+    instruction = ('Write a model answer a student can learn from, using only standard, well-established facts about the topic. '
+                   + ANSWER_RULES[body.marks] + ' Start directly with the answer. End with one line "Key terms:" listing 3-5 terms.')
+
+    def generate():
+        try:
+            for chunk in llm.stream(messages(instruction, body)):
                 yield sse.event('delta', text=chunk)
             yield sse.event('done')
         except llm.AIUnavailable as e:

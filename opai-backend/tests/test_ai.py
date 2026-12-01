@@ -57,3 +57,33 @@ def test_ai_rate_limit_is_per_user(c, monkeypatch):
     assert c.post('/academics/ai/parse', headers=A, json=payload).status_code == 429
     assert c.post('/academics/ai/parse', headers=B, json=payload).status_code == 200
     ratelimit._hits.clear()
+
+
+def test_model_answer_stream_validates_and_streams(c, monkeypatch):
+    ratelimit._hits.clear()
+    seen = []
+    def fake(prompt, **kwargs):
+        seen.append(prompt)
+        yield 'Round '
+        yield 'Robin'
+    monkeypatch.setattr(llm, 'stream', fake)
+    body = {'subject': 'OS', 'unit': {'title': 'CPU', 'topics': ['Scheduling']}, 'style': 'mixed', 'question': 'Explain Round Robin.', 'marks': 10}
+    r = c.post('/academics/ai/answer/stream', headers=A, json=body)
+    events = [json.loads(x[6:]) for x in r.text.splitlines() if x.startswith('data: ')]
+    assert [e['type'] for e in events] == ['delta', 'delta', 'done'] and ''.join(e.get('text', '') for e in events) == 'Round Robin'
+    assert '350 words' in seen[0][0]['content']
+    assert c.post('/academics/ai/answer/stream', headers=A, json={**body, 'marks': 7}).status_code == 422
+    assert c.post('/academics/ai/answer/stream', headers=A, json={**body, 'question': 'x'}).status_code == 422
+    ratelimit._hits.clear()
+
+
+def test_model_answer_failure_emits_error_not_done(c, monkeypatch):
+    ratelimit._hits.clear()
+    def fake(prompt, **kwargs):
+        raise llm.AIUnavailable('down')
+        yield
+    monkeypatch.setattr(llm, 'stream', fake)
+    body = {'subject': 'OS', 'unit': {'title': 'CPU', 'topics': []}, 'question': 'Explain paging', 'marks': 5}
+    r = c.post('/academics/ai/answer/stream', headers=A, json=body)
+    assert '"type": "error"' in r.text and '"type": "done"' not in r.text
+    ratelimit._hits.clear()
