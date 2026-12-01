@@ -1,5 +1,6 @@
 """Authenticated study generation; syllabus text is supplied explicitly by the signed-in user."""
 import json
+import re
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -13,10 +14,22 @@ class Unit(BaseModel):
     title: str = Field(min_length=1, max_length=240)
     topics: list[str] = Field(max_length=20)
 
-    @field_validator("topics")
+    @field_validator("topics", mode="before")
     @classmethod
     def bounded(cls, v):
-        return [x[:240] for x in v]
+        """Models often return a whole syllabus line as ONE topic. Split long ones at commas/semicolons so every topic is short."""
+        if not isinstance(v, list):
+            return v
+        out = []
+        for x in v:
+            if not isinstance(x, str):
+                out.append(x)
+                continue
+            x = " ".join(x.split())
+            parts = [p.strip(" .;,") for p in re.split(r"[;,]\s*", x)] if len(x) > 90 else [x]
+            out.extend(p for p in parts if len(p) >= 2)
+        return [t[:240] if isinstance(t, str) else t for t in out][:20]
+
 
 class ParseIn(BaseModel):
     text: str = Field(min_length=40, max_length=14000)
@@ -85,7 +98,7 @@ def structured(schema, instruction, body):
 
 @router.post('/parse', response_model=Parsed)
 def parse(body: ParseIn):
-    return structured(Parsed, 'Extract subject and units from the supplied syllabus. Preserve titles and topics. Do not guess missing units.', body)
+    return structured(Parsed, 'Extract subject and units from the supplied syllabus. Preserve unit titles. Topics must be SHORT separate items (under 12 words each): split long comma-separated lines into individual topics, never return a whole paragraph as one topic. Do not guess missing units.', body)
 
 
 @router.post('/study-pack', response_model=Pack)

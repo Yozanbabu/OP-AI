@@ -87,3 +87,13 @@ def test_model_answer_failure_emits_error_not_done(c, monkeypatch):
     r = c.post('/academics/ai/answer/stream', headers=A, json=body)
     assert '"type": "error"' in r.text and '"type": "done"' not in r.text
     ratelimit._hits.clear()
+
+
+def test_parse_splits_giant_topic_lines(c, monkeypatch):
+    ratelimit._hits.clear()
+    line = 'Propositional Calculus: Statements and Notations, Connectives, Well Formed Formulas, Truth Tables, Tautologies, Equivalence of Formulas, Duality Law, Normal Forms'
+    monkeypatch.setattr(llm, 'complete', lambda *a, **kw: json.dumps({'subject': 'DLCO', 'units': [{'title': 'Logic', 'topics': [line, 'Short topic']}]}))
+    r = c.post('/academics/ai/parse', headers=A, json={'text': 'Unit 1: Logic. ' * 6}).json()
+    t = r['units'][0]['topics']
+    assert len(t) > 5 and max(map(len, t)) < 90 and 'Truth Tables' in t and 'Short topic' in t
+    ratelimit._hits.clear()

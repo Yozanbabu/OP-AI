@@ -105,3 +105,61 @@ export function toMarkdown(subject, units, style) {
   });
   return out.join('\n');
 }
+
+
+/* ---------- find ONE subject inside a big multi-subject PDF ----------
+   Syllabus books hold dozens of courses. We look for the name (or an acronym like DLCO), then pick the spot that is
+   followed by the most "Unit I, II, ..." headings, and cut the window where the NEXT course's Unit I starts. */
+const SMALL = new Set(['and', 'of', 'the', 'in', 'to', 'for', 'with', 'a', 'an']);
+const ROMAN = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6 };
+const UNIT = /\bunit\s*[-\u2010-\u2015:.]?\s*(i{1,3}|iv|vi?|[1-6])\b/gi;
+
+function unitHeads(text) {
+  const out = [];
+  for (const m of text.matchAll(UNIT)) out.push({ at: m.index, n: ROMAN[m[1].toLowerCase()] || Number(m[1]) });
+  return out;
+}
+
+export function findSubjectSection(full, query, span = 12000) {
+  const raw = query.replace(/\b(subject|course)\b\s*[:-]?/gi, ' ').trim();
+  if (!raw || !full) return null;
+  const spots = new Set();
+  const words = raw.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+  if (words.length >= 2 || (words[0] && words[0].length >= 6)) {
+    const sep = '[\\s\\-\u2010-\u2015,]+(?:(?:and|&)[\\s,]+)?';
+    const re = new RegExp(words.filter((w) => w !== 'and').join(sep), 'gi');
+    for (const m of full.matchAll(re)) spots.add(m.index);
+  }
+  const acr = new Set((raw.match(/\b[A-Z]{2,8}\b/g) || []));
+  if (words.length === 1 && words[0].length <= 8) acr.add(words[0].toUpperCase());
+  if (acr.size) {
+    let off = 0;
+    for (const line of full.split(/\r?\n/)) {
+      const t = line.trim();
+      if (t.length >= 4 && t.length <= 110) {
+        const ini = t.split(/[\s\-\u2010-\u2015&,()]+/).filter((w) => w && !SMALL.has(w.toLowerCase())).map((w) => w[0].toUpperCase()).join('');
+        if (acr.has(ini) || [...acr].some((a) => new RegExp(`\\b${a}\\b`).test(t))) spots.add(off + (line.length - line.trimStart().length));
+      }
+      off += line.length + 1;
+    }
+  }
+  let best = null;
+  for (const at of spots) {
+    let win = full.slice(at, at + span);
+    const heads = unitHeads(win);
+    if (!heads.length || heads[0].at > 1500) continue; // the course's own heading sits right above its Unit I; skips the contents table
+    let seen = 0; let cut = -1;
+    for (const h of heads) {
+      if (h.n === 1 && seen > 0) { cut = h.at; break; }
+      seen += 1;
+    }
+    if (cut > 0) { /* drop the next course's title: the one or two lines above its Unit I */
+      const l1 = win.lastIndexOf('\n', cut - 1);
+      const l2 = l1 > 0 ? win.lastIndexOf('\n', l1 - 1) : -1;
+      win = win.slice(0, l2 > 0 ? l2 : Math.max(l1, 0));
+    }
+    const score = Math.min(5, unitHeads(win).length);
+    if (!best || score > best.score) best = { text: win.trim(), score, at };
+  }
+  return best && best.score >= 1 ? best : null;
+}

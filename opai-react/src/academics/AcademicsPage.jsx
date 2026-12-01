@@ -6,7 +6,7 @@ import Markdown from '../karna/Markdown.jsx';
 import '../karna/markdown.css';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { initTheme } from '../lib/theme.js';
-import { generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
+import { findSubjectSection, generateQuestions, generateSummary, newId, parseUnits, toMarkdown } from './study.js';
 
 initTheme();
 
@@ -186,6 +186,7 @@ export default function AcademicsPage() {
   const [ansBusy, setAnsBusy] = useState(null);
   const [ansErr, setAnsErr] = useState('');
   const ansCtl = useRef(null);
+  const fullText = useRef(''); // whole text of a long multi-subject PDF, kept only while setting up
   useEffect(() => () => controller.current?.abort(), []);
   const [drag, setDrag] = useState(false);
   const canvasRef = useRef(null);
@@ -277,6 +278,15 @@ export default function AcademicsPage() {
   const addMsgs = (list, p = {}) => setApp((s) => ({ ...s, ...p, msgs: [...s.msgs.map((m) => (m.chips ? { ...m, chips: null } : m)), ...list] }));
   const context = (u) => ({ subject: subject.slice(0,160), unit: { title: u.title.slice(0,240), topics: u.topics.slice(0,20).map(t => t.slice(0,240)) }, style });
   const ingest = async (body, name) => {
+    if (body.trim().length > 14000) { /* a big PDF holds many subjects: ask which one before reading anything */
+      fullText.current = body;
+      addMsgs([
+        ai(`${name} is long (${Math.round(body.length / 1000)}k characters), so it probably covers many subjects.`),
+        ai('Which subject should I study from it? Type its name or short code, as printed in the PDF.', { chips: [] }),
+      ], { syl: { name, text: body.slice(0, 14000) }, units: [], subject: '', step: 'subject', studyId: null, openQ: null, packs: {}, seen: [] });
+      return;
+    }
+    fullText.current = '';
     const out = respond({ ...app, step: 'syllabus' }, body.trim());
     out.patch.syl = { name, text: body.slice(0, 14000) };
     out.patch.packs = {}; out.patch.seen = [];
@@ -291,6 +301,29 @@ export default function AcademicsPage() {
     if (body.trim().length > 14000) out.msgs.unshift(ai('AI parsing is limited to the first 14,000 characters. Review all units against the original syllabus.'));
     addMsgs(out.msgs, out.patch);
   };
+  const pickSubject = async (v) => {
+    running.current = true; setBusy(true); addMsgs([{ r: 'me', t: v.slice(0, 220) }]);
+    const name = v.replace(/^subject\s*[:\-]?\s*/i, '').slice(0, 80);
+    try {
+      const hit = findSubjectSection(fullText.current || syl.text, name);
+      if (!hit) {
+        addMsgs([ai(`I could not find ${name} with unit headings in this file.${fullText.current ? '' : ' The full file is no longer loaded, so upload it again.'} Try the full course title exactly as printed in the PDF.`)]);
+        return;
+      }
+      let parsedUnits; let subj = name;
+      try {
+        const parsed = await api('/academics/ai/parse', { method: 'POST', body: { text: hit.text.slice(0, 14000) }, timeout: 120000 });
+        if (!parsed.units.length) throw new Error('none');
+        parsedUnits = parsed.units.map((u) => ({ ...u, id: newId() })); subj = parsed.subject || name;
+      } catch { parsedUnits = parseUnits(hit.text); }
+      if (!parsedUnits.length) { addMsgs([ai(`I found ${name}, but could not read its units. Paste that subject's syllabus text here instead.`)]); return; }
+      fullText.current = '';
+      addMsgs([
+        ai(`Found ${name} in the file. Here are its ${parsedUnits.length} units:`, { list: unitLines(parsedUnits) }),
+        ai('Fix anything with `rename 2 to ...`, `remove 3`, `topics 1: a, b, c` or `add unit Title: topic, topic`. Press Next when the list is right.', { chips: [{ label: 'Next', say: 'next' }] }),
+      ], { subject: subj, units: parsedUnits, step: 'units', syl: { name: syl.name, text: hit.text.slice(0, 14000) }, studyId: null, openQ: null, packs: {}, seen: [] });
+    } finally { running.current = false; setBusy(false); }
+  };
   const send = async (raw) => {
     const v = (raw ?? text).trim();
     if (!v || running.current || packRunning.current) return;
@@ -302,6 +335,7 @@ export default function AcademicsPage() {
       finally { running.current = false; setBusy(false); }
       return;
     }
+    if (step === 'subject' && !units.length && syl && !/^(next|skip)$/i.test(v)) { await pickSubject(v); return; }
     const out = respond(app, v);
     const command = /^(?:subject\s*(?:to|:|-)|rename\s+\d|(?:remove|delete)\s+(?:unit\s+)?\d|topics\s+\d|add\s+(?:a\s+)?unit|(?:study|open)\s+(?:unit\s+)?\d|style\s+(?:mixed|short|long))\b/i.test(v) || /^(short|long|mixed)$/i.test(v);
     if (step !== 'study' || command || Object.keys(out.patch).length) {
