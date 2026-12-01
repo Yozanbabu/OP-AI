@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../shared/page.css';
 import './karna.css';
+import Markdown from './Markdown.jsx';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { api } from '../lib/api.js';
 import { stream } from '../lib/stream.js';
@@ -21,15 +22,6 @@ const SUGGEST = [
   'Help me plan revision for my exams',
   'Write a short mail to an IIT professor',
 ];
-
-/* Only app-internal links are clickable; model-generated HTML is never executed. */
-const Rich = ({ t }) => t.split(/(\[[^\]]+\]\(\/[^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g).map((p, i) => {
-  const m = p.match(/^\[([^\]]+)\]\((\/[a-z-]+)\)$/);
-  if (m && ['/today','/academics','/programs','/hackathons','/projects','/resume','/iit-mail','/menu'].includes(m[2])) return <a key={i} href={m[2]}>{m[1]}</a>;
-  if (p.startsWith('**') && p.endsWith('**')) return <strong key={i}>{p.slice(2,-2)}</strong>;
-  if (p.startsWith('`') && p.endsWith('`')) return <code key={i}>{p.slice(1,-1)}</code>;
-  return p;
-});
 
 export default function KarnaPage() {
   const [chats, setChats] = useState([]);
@@ -172,7 +164,7 @@ export default function KarnaPage() {
                     <div key={m.id} className={`kr-msg ${m.r}`}>
                       {m.r === 'ai' && <span className="kr-av"><Ic>{SPARK}</Ic></span>}
                       <div className="b-wrap" style={{ flex: m.r === 'ai' ? 1 : undefined, minWidth: 0 }}>
-                        <div className="b">{m.r === 'ai' ? <Rich t={m.t} /> : m.t}</div>
+                        <div className="b">{m.r === 'ai' ? <Markdown t={m.t} /> : m.t}</div>
                         {m.r === 'ai' && m.sources?.length > 0 && <div className="kr-sources"><span>Retrieved sources</span>{m.sources.map(s=><details key={s.label}><summary>[{s.label}] {s.title}{s.page ? ` · p. ${s.page}` : s.kind === 'memory' ? ' · past chat' : ''}</summary><p>{s.excerpt}</p></details>)}</div>}
                         {m.r === 'ai' && (
                           <div className="kr-acts">
@@ -187,7 +179,7 @@ export default function KarnaPage() {
                   {showTyping && (
                     <div className="kr-msg ai">
                       <span className="kr-av"><Ic>{SPARK}</Ic></span>
-                      <div className="b kr-cur">{typing.full ? <Rich t={typing.full} /> : <span className="kr-thinking"><i/><i/><i/> Thinking</span>}</div>
+                      <div className="b kr-cur">{typing.full ? <Markdown t={typing.full} /> : <span className="kr-thinking"><i/><i/><i/> Thinking</span>}</div>
                     </div>
                   )}
                 </>

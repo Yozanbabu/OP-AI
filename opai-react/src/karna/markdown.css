@@ -1,0 +1,64 @@
+/* KARNA reply typography. Uses the page's own tokens (--fg --mute --line --chip --panel --ema), so light and dark both work. */
+.md{display:grid;gap:14px;min-width:0;white-space:normal;font-size:15px;line-height:1.72;color:var(--fg);font-feature-settings:'kern','liga'}
+.md>*{margin:0;min-width:0;animation:md-in .25s ease backwards}
+@keyframes md-in{from{opacity:0}}
+.md-p,.md-list,.md-quote,.md-callout,.md-h{max-width:68ch}
+.md-p{text-wrap:pretty}
+.md strong{font-weight:700}
+.md a{color:var(--ema);font-weight:600;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ema) 40%,transparent);text-underline-offset:3px;transition:text-decoration-color .2s}
+.md a:hover{text-decoration-color:var(--ema)}
+.md code{padding:1px 7px;border-radius:6px;background:var(--chip);font:500 .88em 'Space Grotesk',ui-monospace,monospace}
+
+/* headings: serif for the big two, sans for the small two */
+.md-h{margin-top:12px!important;line-height:1.2}
+.md>.md-h:first-child{margin-top:0!important}
+.md-h1{font:400 28px/1.15 'Newsreader',Georgia,serif;letter-spacing:-.02em}
+.md-h2{padding-bottom:8px;border-bottom:1px solid var(--line);font:400 23px/1.2 'Newsreader',Georgia,serif;letter-spacing:-.015em}
+.md-h3{font:700 16.5px/1.3 'Plus Jakarta Sans',sans-serif}
+.md-h4{font:600 14.5px/1.3 'Plus Jakarta Sans',sans-serif;color:var(--mute)}
+
+/* lists: dots for bullets, numbered circles only for ordered steps */
+.md-list{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.md-list .md-list{margin-top:8px;gap:6px}
+.md-list>li{position:relative}
+.md-ul>li{padding-left:22px}
+.md-ul>li::before{content:'';position:absolute;left:5px;top:.76em;width:6px;height:6px;border-radius:50%;background:var(--ema);opacity:.85}
+.md-ul .md-ul>li::before{width:5px;height:5px;background:transparent;border:1.5px solid var(--mute2);top:.72em}
+.md-ol{counter-reset:md}
+.md-ol>li{counter-increment:md;padding-left:38px;min-height:26px}
+.md-ol>li::before{content:counter(md);position:absolute;left:0;top:.18em;display:grid;place-items:center;width:26px;height:26px;border-radius:9px;background:var(--chip);border:1px solid var(--line);font:700 12.5px 'Plus Jakarta Sans',sans-serif;color:var(--fg)}
+
+/* tables: the part that needs the most care. Scrolls sideways on phones instead of squashing. */
+.md-tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 72%,transparent);scrollbar-width:thin}
+.md-tablewrap:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.md-table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55}
+.md-table th{padding:11px 16px;text-align:left;white-space:nowrap;background:var(--chip);border-bottom:1px solid var(--line2);font:700 13px/1.3 'Plus Jakarta Sans',sans-serif;color:var(--fg)}
+.md-table td{padding:13px 16px;vertical-align:top;min-width:170px;color:var(--mute)}
+.md-table tr+tr td{border-top:1px solid var(--line)}
+.md-table td:first-child{min-width:150px;font-weight:700;color:var(--fg)}
+.md-table td+td,.md-table th+th{border-left:1px solid var(--line)}
+
+/* summary block: a plain rule, not a card */
+.md-callout{padding:4px 0 4px 16px;border-left:3px solid var(--ema)}
+.md-callout .md-list{gap:6px}
+
+.md-quote{margin:0;padding:2px 0 2px 16px;border-left:2px solid var(--line2);color:var(--mute);font-family:'Newsreader',Georgia,serif;font-size:16.5px;font-style:italic}
+.md-hr{width:100%;height:1px;margin:6px 0;border:0;background:var(--line)}
+
+.md-code{margin:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--fg) 6%,var(--panel))}
+.md-code figcaption{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 14px;border-bottom:1px solid var(--line);font:600 12px 'Space Grotesk',monospace;color:var(--mute2)}
+.md-code button{height:26px;padding:0 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;color:var(--mute);font:600 12px 'Plus Jakarta Sans',sans-serif}
+.md-code button:hover{background:var(--chip);color:var(--fg)}
+.md-code pre{margin:0;padding:14px 16px;overflow-x:auto;font:500 13px/1.65 'Space Grotesk',ui-monospace,monospace;scrollbar-width:thin}
+.md-code code{padding:0;background:none;font:inherit}
+
+@media(max-width:560px){
+  .md{font-size:14.5px}
+  .md-h1{font-size:24px}.md-h2{font-size:20px}
+  .md-table td{min-width:150px}
+}
+@media(prefers-reduced-motion:reduce){.md>*{animation:none}.md a{transition:none}}
+
+/* step titles read as titles when they have sub-points */
+.md-ol>li:has(>.md-list){font-weight:600}
+.md-ol>li>.md-list{font-weight:400}
