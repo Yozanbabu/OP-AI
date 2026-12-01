@@ -44,6 +44,11 @@ def _fernet() -> Fernet:
     return Fernet(s.token_encryption_key.encode())
 
 
+def _configured() -> bool:
+    s = get_settings()
+    return bool(s.google_client_id and s.google_client_secret and s.token_encryption_key)
+
+
 def _google(url: str, **kw):
     try:
         return requests.post(url, timeout=15, **kw)
@@ -118,7 +123,7 @@ def status(uid: str = Depends(current_uid), db: Session = Depends(get_db_server)
         SentMail.user_id == uid, SentMail.sent_at >= datetime.now(timezone.utc) - timedelta(hours=24))) or 0
     cap = get_settings().gmail_daily_cap
     return {"connected": bool(row), "email": row.google_email if row else None,
-            "configured": bool(get_settings().google_client_id), "remaining_today": max(0, cap - sent_today)}
+            "configured": _configured(), "remaining_today": max(0, cap - sent_today)}
 
 
 def revoke_and_forget(db: Session, uid: str) -> None:

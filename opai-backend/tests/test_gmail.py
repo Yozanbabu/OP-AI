@@ -148,3 +148,9 @@ def test_disconnect_and_account_delete_revoke(c, g):
     assert db.get(GmailConnection, UA) is None and db.get(GmailConnection, UB) is not None
     assert db.query(SentMail).filter_by(user_id=UA).count() == 0
     db.close()
+
+
+def test_status_configured_needs_all_three_settings(c, g, monkeypatch):
+    assert c.get("/gmail/status", headers=A).json()["configured"] is True
+    monkeypatch.setattr(get_settings(), "google_client_secret", "")  # a client id alone cannot send mail
+    assert c.get("/gmail/status", headers=A).json()["configured"] is False

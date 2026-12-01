@@ -299,17 +299,37 @@ export default function IitMailPage() {
     try { await sendOne(cur, true); setToast(`Test sent to ${gm.email}. Check your inbox.`); } catch (e) { setToast(e.message); }
     setSending('');
   };
+  /* Send all: one email per professor, from the user's Gmail. A bad address or a Gmail hiccup skips that one and goes on;
+     a limit, a lost connection or a lost login stops the run. Stop works between emails. Failed ones stay unsent, so pressing Send again retries only them. */
+  const [run, setRun] = useState(null); // { n, total, failed: [{ name, msg }] }
+  const stopRef = useRef(false);
+  const FATAL = /daily limit|rate-limiting|connect (again|your gmail)|could not verify your login|not signed in|not configured/i;
   const sendAll = async () => {
-    const todo = chosen.filter((p) => !done.has(p.id));
+    let todo = chosen.filter((p) => !done.has(p.id));
     if (!todo.length || sending || missing.length) return;
-    if (!window.confirm(`Send ${todo.length} separate emails from ${gm.email}${cv ? ` with ${cv.filename} attached` : ' with NO attachment'}? You cannot undo this.`)) return;
+    if (gm.remaining != null && todo.length > gm.remaining) {
+      if (gm.remaining <= 0) { setToast('Daily Gmail limit reached. Try again tomorrow.'); return; }
+      if (!window.confirm(`Only ${gm.remaining} more emails can go out today. Send the first ${gm.remaining} now and the other ${todo.length - gm.remaining} tomorrow?`)) return;
+      todo = todo.slice(0, gm.remaining);
+    }
+    if (!window.confirm(`Send ${todo.length} separate emails from ${gm.email}${cv ? ` with ${cv.filename} attached` : ' with NO attachment'}? You cannot undo this. Keep this tab open until it finishes.`)) return;
+    stopRef.current = false;
     setSending('all');
+    const failed = [];
     let n = 0;
+    setRun({ n, total: todo.length, failed });
     for (const p of todo) {
-      try { await sendOne(p); n += 1; setToast(`Sent ${n} of ${todo.length}`); } catch (e) { setToast(`Stopped after ${n}: ${e.message}`); break; }
+      if (stopRef.current) break;
+      try { await sendOne(p); n += 1; } catch (e) {
+        failed.push({ name: p.name, msg: e.message });
+        if (FATAL.test(e.message)) { setToast(`Stopped: ${e.message}`); break; }
+      }
+      setRun({ n, total: todo.length, failed: [...failed] });
       await new Promise((r) => setTimeout(r, 1500));
     }
+    setRun({ n, total: todo.length, failed: [...failed], finished: true, stopped: stopRef.current });
     setSending('');
+    setToast(`Sent ${n} of ${todo.length}${failed.length ? `, ${failed.length} not sent` : ''}`);
   };
 
   return (
@@ -333,9 +353,12 @@ export default function IitMailPage() {
             <h1>Write once. <em>Reach the right professors.</em></h1>
             <p className="im-sub">Search {LIST.length} faculty across {INSTS.length} IITs and NITs, add the ones you want, and send each a short email with a line written for their research.</p>
             <ol className="im-steps">
-              <li><b>1</b>Add professors</li>
-              <li><b>2</b>Write your email</li>
-              <li><b>3</b>Preview and send</li>
+              <li className={gm.connected ? 'ok' : ''}><b>{gm.connected ? <I k="check" /> : 1}</b>
+                {gm.connected ? <>Gmail connected</> : gm.configured && !gm.unreachable ? <button type="button" className="im-stepbtn" onClick={connectGmail} disabled={gm.loading}>Connect your Gmail</button> : <>Connect your Gmail</>}
+              </li>
+              <li><b>2</b>Add professors</li>
+              <li><b>3</b>Write your email</li>
+              <li><b>4</b>Send all from Gmail</li>
             </ol>
           </div>
           <div className="im-art" aria-hidden="true">
@@ -416,6 +439,14 @@ export default function IitMailPage() {
                 ))}
               </div>
               <button type="button" className="im-close" onClick={() => setOpen(false)} aria-label="Close panel"><I k="x" /></button>
+            </div>
+
+            <div className={`im-gstrip${gm.connected ? ' on' : ''}`} role="status">
+              {gm.loading ? <span><span className="im-dot checking" aria-hidden="true" />Checking Gmail&hellip;</span>
+                : gm.unreachable ? <span>Server may be waking up. <button type="button" className="im-link" onClick={loadStatus}>Try again</button></span>
+                : !gm.configured ? <span>Gmail sending is not set up on the server yet.</span>
+                : gm.connected ? <span><span className={`im-dot ${gm.verified}`} aria-hidden="true" />Sending from <b>{gm.email}</b>{gm.remaining != null ? ` \u00b7 ${gm.remaining} left today` : ''}</span>
+                : <><span><b>Step 1.</b> Connect your Gmail so OPAI can send these emails from your own address.</span><button type="button" className="im-solid" onClick={connectGmail}><I k="mail" />Connect Gmail</button></>}
             </div>
 
             <div className="im-pb">
@@ -556,34 +587,49 @@ export default function IitMailPage() {
                       {cv ? <span>{cv.filename} is attached when you send with Gmail</span> : <span>No CV attached. <button type="button" className="im-link" onClick={() => setTab('write')}>Add one</button></span>}
                     </p>
                     {promisesCv && !cv && <p className="im-warn">Your email says a CV is attached, but none is selected. Add your CV in <button type="button" onClick={() => setTab('write')}>Write</button>, or change that sentence.</p>}
-                    <div className="im-row-btns">
-                      <button type="button" className="im-ghost" onClick={() => copy(`To: ${mail.to}\nSubject: ${mail.subject}\n\n${mail.body}`, 'Email copied')}><I k="copy" />Copy</button>
-                      <button type="button" className="im-solid" onClick={openMail}><I k="mail" />Open in mail app</button>
-                    </div>
-                    {gm.loading && <p className="im-hint">Checking Gmail&hellip;</p>}
-                    {!gm.loading && gm.unreachable && (
-                      <p className="im-warn">Could not reach the OPAI server. It may be waking up, which can take up to a minute. <button type="button" onClick={loadStatus}>Try again</button></p>
-                    )}
-                    {!gm.loading && !gm.unreachable && !gm.configured && <p className="im-hint">Sending from Gmail is not set up on the server yet. Use &ldquo;Open in mail app&rdquo; for now.</p>}
-                    {gm.configured && !gm.loading && !gm.unreachable && !gm.connected && (
-                      <button type="button" className="im-gmail" onClick={connectGmail}><I k="mail" /> Connect Gmail to send from your account</button>
-                    )}
-                    {gm.connected && (
+                    {gm.connected ? (
                       <div className="im-gm">
                         <p className="im-hint">
-                          <span className={`im-dot ${gm.verified}`} aria-hidden="true" />Sending as <b>{gm.email}</b>
-                          {' \u00b7 '}{gm.verified === 'checking' ? 'checking\u2026' : gm.verified === 'ok' ? 'connection verified' : gm.verified === 'bad' ? 'needs attention' : 'not checked yet'}
-                          {gm.remaining != null ? ` \u00b7 ${gm.remaining} left today` : ''}
+                          <span className={`im-dot ${gm.verified}`} aria-hidden="true" />{gm.verified === 'checking' ? 'checking\u2026' : gm.verified === 'ok' ? 'connection verified' : gm.verified === 'bad' ? 'needs attention' : 'not checked yet'}
                           {' \u00b7 '}<button type="button" className="im-link" onClick={() => checkGmail(false)} disabled={gm.verified === 'checking'}>Check</button>
                           {' \u00b7 '}<button type="button" className="im-link" onClick={disconnectGmail}>Disconnect</button>
                         </p>
+                        {run && (
+                          <div className={`im-run${run.finished ? ' fin' : ''}`} role="status">
+                            <div className="im-bar2"><i style={{ width: `${Math.round(((run.n + run.failed.length) / run.total) * 100)}%` }} /></div>
+                            <p>{run.finished ? (run.stopped ? 'Stopped. ' : 'Finished. ') : 'Sending\u2026 '}{run.n} sent of {run.total}{run.failed.length ? `, ${run.failed.length} not sent` : ''}</p>
+                            {run.failed.length > 0 && (
+                              <ul>{run.failed.map((f, i) => <li key={i}><b>{f.name}</b>: {f.msg}</li>)}</ul>
+                            )}
+                            {run.finished && run.failed.length > 0 && <p className="im-hint">Not-sent emails stay unsent. Press Send again to retry just those.</p>}
+                          </div>
+                        )}
                         <div className="im-row-btns">
                           <button type="button" className="im-ghost" disabled={!!sending || missing.length > 0} onClick={sendTest}>{sending === 'test' ? 'Sending\u2026' : 'Send test to me'}</button>
                           <button type="button" className="im-ghost" disabled={!!sending || missing.length > 0 || done.has(cur.id)} onClick={sendCurrent}>{sending === 'one' ? 'Sending\u2026' : done.has(cur.id) ? 'Already sent' : 'Send this one'}</button>
-                          <button type="button" className="im-solid" disabled={!!sending || missing.length > 0 || chosen.every((p) => done.has(p.id))} onClick={sendAll}>{sending === 'all' ? 'Sending\u2026' : `Send all ${chosen.filter((p) => !done.has(p.id)).length}`}</button>
+                          {sending === 'all'
+                            ? <button type="button" className="im-solid" onClick={() => { stopRef.current = true; }}>Stop after this one</button>
+                            : <button type="button" className="im-solid" disabled={!!sending || missing.length > 0 || chosen.every((p) => done.has(p.id))} onClick={sendAll}>{`Send all ${chosen.filter((p) => !done.has(p.id)).length} from Gmail`}</button>}
                         </div>
                       </div>
+                    ) : (
+                      <>
+                        {gm.configured && !gm.loading && !gm.unreachable && (
+                          <button type="button" className="im-gmail primary" onClick={connectGmail}><I k="mail" /> Step 1: Connect Gmail to send from your account</button>
+                        )}
+                        {!gm.loading && !gm.unreachable && !gm.configured && <p className="im-hint">Sending from Gmail is not set up on the server yet.</p>}
+                        {!gm.loading && gm.unreachable && (
+                          <p className="im-warn">Could not reach the OPAI server. It may be waking up, which can take up to a minute. <button type="button" onClick={loadStatus}>Try again</button></p>
+                        )}
+                      </>
                     )}
+                    <details className="im-alt">
+                      <summary>Or use your own mail app instead</summary>
+                      <div className="im-row-btns">
+                        <button type="button" className="im-ghost" onClick={() => copy(`To: ${mail.to}\nSubject: ${mail.subject}\n\n${mail.body}`, 'Email copied')}><I k="copy" />Copy</button>
+                        <button type="button" className="im-ghost" onClick={openMail}><I k="mail" />Open in mail app</button>
+                      </div>
+                    </details>
                     <p className="im-hint">Gmail only gets permission to send mail; it cannot read your inbox. Your CV is attached when one is selected. A draft in your mail app cannot carry it, so attach it by hand there.</p>
                   </div>
                 )
